@@ -1,0 +1,22 @@
+#!/bin/sh
+# kiosk-suite 图形化启动检查器（桌面图标入口）
+# 只做环境收敛，检查与启动逻辑都在 Python 包里。
+set -u
+
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+
+unset LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT PYTHONPATH PYTHONHOME PYTHONSTARTUP 2>/dev/null || true
+unset WEBKIT_INSPECTOR_SERVER GTK_MODULES GTK3_MODULES 2>/dev/null || true
+
+if locale -a 2>/dev/null | grep -qi '^C\.utf-\?8$'; then
+    LC_ALL=C.UTF-8
+    LANG=C.UTF-8
+else
+    LC_ALL=C
+    LANG=C
+fi
+PYTHONIOENCODING=utf-8
+export LC_ALL LANG PYTHONIOENCODING
+
+exec /usr/bin/python3 -m kiosk preflight "$@"

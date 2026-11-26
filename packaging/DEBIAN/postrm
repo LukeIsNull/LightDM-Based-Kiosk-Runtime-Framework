@@ -1,0 +1,27 @@
+#!/bin/sh
+set -e
+
+case "$1" in
+    purge)
+        # 还原 LightDM 配置，保证系统回到可正常登录的状态
+        rm -f /etc/lightdm/lightdm.conf.d/60-kiosk.conf
+        rm -f /etc/lightdm/lightdm-gtk-greeter.conf.d/50-kiosk-osk.conf
+        rm -rf /etc/kiosk
+        rm -rf /var/log/kiosk
+        rm -rf /run/kiosk
+        # postinst 复制到用户桌面的快捷方式不在 dpkg 记录内，需要手动清理
+        rm -f /etc/skel/Desktop/kiosk-preflight.desktop 2>/dev/null || true
+        for _home in /root /home/*; do
+            [ -d "$_home" ] || continue
+            rm -f "$_home/Desktop/kiosk-preflight.desktop" 2>/dev/null || true
+        done
+        ;;
+    remove|upgrade|failed-upgrade|abort-install|abort-upgrade|disappear)
+        ;;
+    *)
+        echo "postrm called with unknown argument '$1'" >&2
+        exit 1
+        ;;
+esac
+
+exit 0

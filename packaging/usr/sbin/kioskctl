@@ -1,0 +1,254 @@
+#!/bin/sh
+# kioskctl —— 现场运维工具
+#
+#   kioskctl enable    启用 kiosk（写入 LightDM 实际生效配置）
+#   kioskctl disable   停用 kiosk 并立刻交还登录界面
+#   kioskctl stop      仅让当前 kiosk 退出（不改配置）
+#   kioskctl status    查看启用状态、就绪标记、进程与最近日志
+#   kioskctl test      无图形环境自检（配置 / 资源 / 外设 / 后端）
+#   kioskctl log       跟踪会话日志
+#
+# 之所以"安装不启用、由本工具显式启用"，是为了避免装完包即锁机导致无法登录排障。
+
+set -u
+
+LIGHTDM_DIR=/etc/lightdm/lightdm.conf.d
+GREETER_DIR=/etc/lightdm/lightdm-gtk-greeter.conf.d
+XORG_DIR=/etc/X11/xorg.conf.d
+ACTIVE_CONF=$LIGHTDM_DIR/60-kiosk.conf
+ACTIVE_OSK=$GREETER_DIR/50-kiosk-osk.conf
+READY_FILE=/run/kiosk/ready
+STOP_FILE=/run/kiosk/stop
+PID_FILE=/run/kiosk/kiosk.pid
+LOG_FILE=/var/log/kiosk/session.log
+RUNNER=/usr/bin/kiosk-run
+KIOSK_HOOK=/usr/lib/kiosk/kiosk-session.sh
+OLD_KIOSK_HOOK=/usr/local/bin/kiosk-session.sh
+ORIGINAL_HOOK_FILE=/etc/kiosk/lightdm-original-hook
+
+die() {
+    echo "错误：$*" >&2
+    exit 1
+}
+
+require_root() {
+    [ "$(id -u)" -eq 0 ] || die "需要 root 权限（sudo kioskctl $1）"
+}
+
+# 返回 kiosk 客户端进程 pid。
+# kiosk-run 用 exec 启动 python3，进程 argv 是 "python3 -m kiosk ..."，
+# 按启动器路径（/usr/bin/kiosk-run）匹配是匹配不到的，因此以 pid 文件为主、
+# argv 匹配为辅（pid 复用/文件过期时不会误杀无关进程）。
+# 注意：同名前缀还有 "python3 -m kiosk server" 与 "python3 -m kiosk preflight"，
+# 必须排除，否则 stop/disable 会把后端服务或自检进程一起杀掉。
+_pid_cmdline() {
+    tr '\0' ' ' <"/proc/$1/cmdline" 2>/dev/null || true
+}
+
+kiosk_pids() {
+    if [ -s "$PID_FILE" ]; then
+        _pid=$(cat "$PID_FILE" 2>/dev/null) || _pid=""
+        if [ -n "${_pid:-}" ]; then
+            case "$(_pid_cmdline "$_pid")" in
+                *"-m kiosk server"*|*"-m kiosk preflight"*) ;;
+                *"-m kiosk"*) echo "$_pid"; return 0 ;;
+            esac
+        fi
+    fi
+    for _p in $(pgrep -f 'python3 -m kiosk' 2>/dev/null); do
+        case "$(_pid_cmdline "$_p")" in
+            *"-m kiosk server"*|*"-m kiosk preflight"*) continue ;;
+            *"-m kiosk"*) echo "$_p" ;;
+        esac
+    done
+}
+
+stop_kiosk() {
+    _pids=$(kiosk_pids)
+    [ -n "$_pids" ] || return 0
+    echo "$_pids" | xargs -r kill -TERM 2>/dev/null || true
+    sleep 1
+    _pids=$(kiosk_pids)
+    [ -n "$_pids" ] && echo "$_pids" | xargs -r kill -KILL 2>/dev/null || true
+    rm -f "$PID_FILE" 2>/dev/null || true
+    return 0
+}
+
+# 在写入 kiosk 配置前保存系统原有的 display-setup-script。
+# 只保存命令路径，不复制配置；停用后删除状态文件，让原配置自然恢复。
+save_original_hook() {
+    _original_hook=""
+    for _conf in /usr/share/lightdm/lightdm.conf.d/*.conf \
+                 /etc/lightdm/lightdm.conf.d/*.conf \
+                 /etc/lightdm/lightdm.conf; do
+        [ -f "$_conf" ] || continue
+        # 当前 kiosk 配置不是系统原钩子，不能把它保存下来形成递归。
+        [ "$_conf" = "$ACTIVE_CONF" ] && continue
+        _hook=$(sed -n 's/^[[:space:]]*display-setup-script[[:space:]]*=[[:space:]]*//p' \
+                    "$_conf" 2>/dev/null | tail -n 1 | sed 's/[[:space:]]*$//')
+        [ -n "${_hook:-}" ] || continue
+        case "$_hook" in
+            "$KIOSK_HOOK"|"$OLD_KIOSK_HOOK"|"$KIOSK_HOOK "*|"$OLD_KIOSK_HOOK "*)
+                continue
+                ;;
+        esac
+        _original_hook=$_hook
+    done
+
+    rm -f "$ORIGINAL_HOOK_FILE" 2>/dev/null || true
+    if [ -n "$_original_hook" ]; then
+        # 该文件只由 root 写入，session 脚本只读取它，不执行其中额外的配置内容。
+        (umask 077; printf '%s\n' "$_original_hook" >"$ORIGINAL_HOOK_FILE") || \
+            die "无法保存原 LightDM 钩子：$ORIGINAL_HOOK_FILE"
+        chown root:root "$ORIGINAL_HOOK_FILE" 2>/dev/null || true
+        chmod 0600 "$ORIGINAL_HOOK_FILE" 2>/dev/null || true
+        echo "已保存原 LightDM 钩子：$_original_hook"
+    else
+        echo "未发现需要保留的其他 LightDM display-setup-script。"
+    fi
+}
+
+# 当前生效的 greeter 名称（不覆盖 greeter-session，只做提示用）
+detect_greeter() {
+    _g=$(grep -rhs '^[[:space:]]*greeter-session[[:space:]]*=' \
+             /etc/lightdm/lightdm.conf /etc/lightdm/lightdm.conf.d/*.conf 2>/dev/null \
+         | tail -n 1 | sed 's/.*=[[:space:]]*//; s/[[:space:]]*$//')
+    if [ -z "${_g:-}" ]; then
+        _g=$(ls /usr/share/xgreeters/*.desktop 2>/dev/null | head -n 1 \
+             | xargs -r -n1 basename 2>/dev/null | sed 's/\.desktop$//')
+    fi
+    echo "${_g:-unknown}"
+}
+
+do_enable() {
+    require_root enable
+
+    [ -f "$LIGHTDM_DIR/60-kiosk.conf.example" ] || die "缺少模板 $LIGHTDM_DIR/60-kiosk.conf.example"
+    mkdir -p "$LIGHTDM_DIR" "$GREETER_DIR" /etc/kiosk /run/kiosk
+
+    # 必须先读取其他配置，再覆盖 60-kiosk.conf。
+    save_original_hook
+    cp -f "$LIGHTDM_DIR/60-kiosk.conf.example" "$ACTIVE_CONF"
+    chmod 0644 "$ACTIVE_CONF"
+
+    greeter=$(detect_greeter)
+    if [ "$greeter" = "lightdm-gtk-greeter" ] && [ -f "$GREETER_DIR/50-kiosk-osk.conf.example" ]; then
+        cp -f "$GREETER_DIR/50-kiosk-osk.conf.example" "$ACTIVE_OSK"
+        chmod 0644 "$ACTIVE_OSK"
+    else
+        # 别的 greeter 不认 gtk greeter 的键盘配置，写进去只会造成误解
+        rm -f "$ACTIVE_OSK" 2>/dev/null || true
+        echo "提示：当前 greeter 为 '$greeter'，屏幕键盘模板只适用于 lightdm-gtk-greeter，已跳过。"
+        echo "      纯触屏设备请在 '$greeter' 里自行启用屏幕键盘，否则 kiosk 退出后无法输入密码。"
+        echo
+    fi
+
+    rm -f /etc/kiosk/kiosk.skip "$STOP_FILE" "$PID_FILE" 2>/dev/null || true
+
+    echo "kiosk 模式已启用："
+    echo "  $ACTIVE_CONF"
+    [ -f "$ACTIVE_OSK" ] && echo "  $ACTIVE_OSK"
+    echo
+    echo "生效方式（任选其一）："
+    echo "  1) 重启：systemctl restart lightdm"
+    echo "  2) 重启机器：reboot"
+    echo
+    echo "提示：纯触屏设备请确认 greeter 已带屏幕键盘，否则退回到登录界面时无法输入密码。"
+    echo "紧急退出：sudo kioskctl disable   （或内核参数 kiosk.skip=1 启动）"
+}
+
+do_disable() {
+    require_root disable
+
+    rm -f "$ACTIVE_CONF" "$ACTIVE_OSK" "$ORIGINAL_HOOK_FILE" 2>/dev/null || true
+
+    mkdir -p /run/kiosk 2>/dev/null || true
+    touch "$STOP_FILE" 2>/dev/null || true
+    stop_kiosk
+
+    echo "kiosk 模式已停用，正在返回登录界面。"
+    echo "如界面未恢复，执行：systemctl restart lightdm"
+}
+
+do_stop() {
+    require_root stop
+    mkdir -p /run/kiosk 2>/dev/null || true
+    touch "$STOP_FILE" 2>/dev/null || true
+    stop_kiosk
+    echo "已请求 kiosk 退出；当前会话结束后将显示登录界面。"
+}
+
+do_status() {
+    echo "== kiosk 状态 =="
+    if [ -f "$ACTIVE_CONF" ]; then
+        echo "启用状态 : 已启用（$ACTIVE_CONF）"
+    else
+        echo "启用状态 : 未启用（安装默认）"
+    fi
+
+    if [ -s "$READY_FILE" ]; then
+        echo "就绪标记 : 存在（pid=$(cat "$READY_FILE" 2>/dev/null)）"
+    else
+        echo "就绪标记 : 不存在"
+    fi
+
+    if [ -f /run/kiosk/fallback ]; then
+        echo "维护标记 : 存在（最近一次 kiosk 未能常驻，已交还 greeter）"
+    fi
+    if [ -f /etc/kiosk/kiosk.skip ]; then
+        echo "维护开关 : /etc/kiosk/kiosk.skip 存在（启动时会跳过 kiosk）"
+    fi
+
+    _pids=$(kiosk_pids)
+    if [ -n "$_pids" ]; then
+        echo "进程     : 运行中（$(echo "$_pids" | tr '\n' ' ')）"
+    else
+        echo "进程     : 未运行"
+    fi
+    echo "greeter  : $(detect_greeter)"
+
+    echo
+    echo "== 最近 15 行会话日志（$LOG_FILE）=="
+    if [ -f "$LOG_FILE" ]; then
+        tail -n 15 "$LOG_FILE"
+    else
+        echo "（暂无日志）"
+    fi
+}
+
+do_test() {
+    if [ -x "$RUNNER" ]; then
+        "$RUNNER" --self-test
+    else
+        die "$RUNNER 不存在"
+    fi
+}
+
+do_log() {
+    [ -f "$LOG_FILE" ] || die "日志不存在：$LOG_FILE"
+    tail -n 50 -f "$LOG_FILE"
+}
+
+case "${1:-}" in
+    enable)  do_enable ;;
+    disable) do_disable ;;
+    stop)    do_stop ;;
+    status)  do_status ;;
+    test)    do_test ;;
+    log)     do_log ;;
+    *)
+        cat <<'EOF'
+用法：kioskctl <命令>
+
+  enable    启用 kiosk（写 LightDM 配置，需 root）
+  disable   停用 kiosk 并返回登录界面（需 root）
+  stop      仅结束当前 kiosk 进程（需 root）
+  status    查看状态与最近日志
+  test      无图形环境自检
+  log       跟踪会话日志
+EOF
+        exit 1
+        ;;
+esac
+
+exit 0

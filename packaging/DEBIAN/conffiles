@@ -1,0 +1,5 @@
+/etc/kiosk/config.ini
+/etc/sysctl.d/99-kiosk-hardening.conf
+/etc/systemd/logind.conf.d/99-kiosk.conf
+/etc/lightdm/lightdm.conf.d/60-kiosk.conf.example
+/etc/lightdm/lightdm-gtk-greeter.conf.d/50-kiosk-osk.conf.example

@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self' file:; style-src 'self' file: 'unsafe-inline'; img-src 'self' file: data:; media-src 'self' file:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>公众服务终端</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+
+  <header class="topbar">
+    <div class="brand">
+      <span class="dot" id="link-dot" aria-hidden="true"></span>
+      <span id="service-name">公众服务终端</span>
+    </div>
+    <div class="clock" id="clock" aria-live="off">--:--:--</div>
+  </header>
+
+  <main class="layout">
+
+    <section class="cards" aria-label="运行状态">
+      <article class="card">
+        <h2 class="card-title">系统负载</h2>
+        <div class="card-body">
+          <div class="ring" id="load-ring">
+            <div class="ring-inner">
+              <span class="ring-val" id="load-val">--</span>
+              <span class="ring-unit">%</span>
+            </div>
+          </div>
+          <dl class="metrics">
+            <dt>运行时长</dt><dd id="uptime">--:--:--</dd>
+            <dt>采样周期</dt><dd id="poll-label">2s</dd>
+          </dl>
+        </div>
+      </article>
+
+      <article class="card">
+        <h2 class="card-title">内存与网络</h2>
+        <div class="card-body">
+          <div class="bars">
+            <div class="bar-row">
+              <span class="bar-label">内存</span>
+              <div class="bar"><div class="bar-fill" id="mem-fill"></div></div>
+              <span class="bar-val" id="mem-val">--%</span>
+            </div>
+          </div>
+          <dl class="metrics">
+            <dt>网络速率</dt><dd id="net-val">-- Mb/s</dd>
+            <dt>活跃接口</dt><dd id="iface-val">--</dd>
+          </dl>
+        </div>
+      </article>
+
+      <article class="card">
+        <h2 class="card-title">服务状态</h2>
+        <div class="card-body">
+          <p class="state-line"><span class="state-tag" id="backend-tag">连接中</span></p>
+          <dl class="metrics">
+            <dt>服务窗口</dt><dd id="service-window">--</dd>
+            <dt>更新时间</dt><dd id="service-updated">--</dd>
+          </dl>
+          <p class="notice" id="service-notice">正在获取服务状态…</p>
+        </div>
+      </article>
+    </section>
+
+    <section class="panel" aria-label="设备状态">
+      <div class="panel-head">
+        <h2 class="panel-title">外设状态</h2>
+        <button class="btn btn-ghost" id="btn-refresh" type="button">刷新</button>
+      </div>
+      <ul class="dev-list" id="dev-list">
+        <li class="dev-empty">正在检测外设…</li>
+      </ul>
+    </section>
+
+    <section class="panel" aria-label="业务查询">
+      <div class="panel-head">
+        <h2 class="panel-title">业务查询</h2>
+        <span class="hint">支持扫码枪输入，按回车提交</span>
+      </div>
+
+      <div class="field">
+        <label class="field-label" for="code-input">受理编号</label>
+        <input class="input" id="code-input" type="text" inputmode="latin"
+               autocomplete="off" autocorrect="off" autocapitalize="characters"
+               spellcheck="false" maxlength="32" placeholder="例如 A1001">
+      </div>
+
+      <div class="actions">
+        <button class="btn" id="btn-keyboard" type="button">屏幕键盘</button>
+        <button class="btn btn-primary" id="btn-lookup" type="button">查询</button>
+      </div>
+
+      <div class="result" id="result" aria-live="polite">
+        <p class="result-empty">等待输入编号</p>
+      </div>
+    </section>
+
+  </main>
+
+  <footer class="footer">
+    <span class="footer-left" id="footer-version">v--</span>
+    <span class="footer-mid" id="footer-mode">--</span>
+    <span class="footer-right" id="footer-tip">如需帮助请联系现场工作人员</span>
+  </footer>
+
+  <section class="keyboard" id="keyboard" hidden aria-label="屏幕键盘">
+    <div class="kb-head">
+      <span class="kb-title" id="kb-target">输入</span>
+      <div class="kb-mode-switch" id="kb-mode-switch" role="tablist" aria-label="键盘模式">
+        <button type="button" class="kb-mode-btn active" data-mode="en" role="tab">英文</button>
+        <button type="button" class="kb-mode-btn" data-mode="pinyin" role="tab">中文</button>
+        <button type="button" class="kb-mode-btn" data-mode="handwrite" role="tab">手写</button>
+      </div>
+      <div class="kb-head-actions">
+        <button class="key key-wide" type="button" data-action="clear">清空</button>
+        <button class="key key-wide" type="button" data-action="hide">收起键盘</button>
+      </div>
+    </div>
+    <!-- 英文/拼音共享网格（拼音模式多一行候选字） -->
+    <div class="kb-grid" id="kb-grid"></div>
+    <div class="kb-candidates" id="kb-candidates" hidden aria-label="中文候选">
+      <!-- 拼音模式下的常用字建议 -->
+    </div>
+    <!-- 手写模式画布 -->
+    <div class="kb-handwrite" id="kb-handwrite" hidden aria-label="手写板">
+      <canvas id="hw-canvas" width="720" height="240"></canvas>
+      <div class="hw-actions">
+        <button class="key key-wide" type="button" data-action="hw-clear">清空</button>
+        <button class="key key-wide" type="button" data-action="hw-submit">识别并填入</button>
+      </div>
+    </div>
+  </section>
+
+  <div class="exit-gate" id="exit-gate" hidden role="dialog" aria-modal="true" aria-labelledby="exit-title">
+    <form class="exit-box" id="exit-form" autocomplete="off">
+      <h2 class="exit-title" id="exit-title">管理员退出</h2>
+      <p class="exit-tip">输入退出 PIN，校验通过后返回登录界面</p>
+      <input class="exit-input" id="exit-pin" type="password" inputmode="numeric"
+             maxlength="12" autocomplete="off" aria-label="退出 PIN" placeholder="PIN">
+      <p class="exit-msg" id="exit-msg" role="alert"></p>
+      <div class="exit-actions">
+        <button class="btn btn-ghost" id="exit-cancel" type="button">取消</button>
+        <button class="btn btn-primary" id="exit-confirm" type="submit">确认退出</button>
+      </div>
+    </form>
+  </div>
+
+  <section class="screensaver" id="screensaver" hidden aria-label="屏保">
+    <div class="ss-stage" id="ss-stage"></div>
+    <div class="ss-layer">
+      <div class="ss-top">
+        <span class="ss-brand" id="ss-brand">公众服务终端</span>
+        <span class="ss-clock" id="ss-clock">--:--</span>
+      </div>
+      <div class="ss-bottom">
+        <p class="ss-caption" id="ss-caption"></p>
+        <p class="ss-tip">触摸屏幕或按任意键继续</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="upgrade" id="upgrade" hidden role="dialog" aria-modal="true" aria-labelledby="upgrade-title">
+    <div class="upgrade-box">
+      <span class="spinner" id="upgrade-spinner" aria-hidden="true"></span>
+      <h2 class="upgrade-title" id="upgrade-title">正在升级系统</h2>
+      <p class="upgrade-msg" id="upgrade-msg">正在检查更新…</p>
+      <div class="upgrade-bar"><div class="upgrade-fill" id="upgrade-fill"></div></div>
+      <p class="upgrade-detail" id="upgrade-detail"></p>
+      <button class="btn btn-ghost" id="upgrade-back" type="button" hidden>返回</button>
+    </div>
+  </section>
+
+  <div class="boot" id="boot">
+    <div class="boot-inner">
+      <span class="spinner" aria-hidden="true"></span>
+      <span>正在启动服务组件…</span>
+    </div>
+  </div>
+
+</div>
+<script src="app.js"></script>
+</body>
+</html>

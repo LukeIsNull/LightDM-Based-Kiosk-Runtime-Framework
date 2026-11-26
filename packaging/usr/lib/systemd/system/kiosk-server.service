@@ -1,0 +1,19 @@
+[Unit]
+Description=Kiosk Suite Backend Service
+Documentation=file:///usr/share/doc/kiosk-suite/INSTALL.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -m kiosk server --config /etc/kiosk/config.ini
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=full
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target

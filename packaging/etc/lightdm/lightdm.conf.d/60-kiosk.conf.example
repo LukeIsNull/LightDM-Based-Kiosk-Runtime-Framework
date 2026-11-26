@@ -1,0 +1,19 @@
+# kiosk-suite / LightDM
+#
+# 该文件由 `kioskctl enable` 从 60-kiosk.conf.example 复制而来，
+# 安装包里只有 .example，所以默认**不会**拦截登录。
+#
+# 关键语义（务必保留）：
+#   display-setup-script 在 X 启动后、greeter 之前以 root 运行，
+#   LightDM 会等待其返回；返回非 0 会停止 X Server。
+#   因此 /usr/lib/kiosk/kiosk-session.sh 内部保证任何分支都 exit 0。
+#
+# 注意：这里**不要**指定 greeter-session。统信 UOS 专业版默认使用自家的
+#   lightdm-deepin-greeter，一旦把 greeter 写死成 lightdm-gtk-greeter 而该包
+#   又没安装，kiosk 退出后登录界面就起不来了（等于把机器锁死）。
+
+[Seat:*]
+display-setup-script=/usr/lib/kiosk/kiosk-session.sh
+
+# 触屏设备可隐藏鼠标指针（如需接鼠标操作请注释）
+#xserver-command=X -nocursor

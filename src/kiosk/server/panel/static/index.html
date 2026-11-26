@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kiosk 管理面板</title>
+<style>
+  :root {
+    --bg: #0b0f19;
+    --panel: #141a2a;
+    --panel-2: #1b2336;
+    --line: #263049;
+    --text: #e6ebf5;
+    --muted: #8b97b3;
+    --ok: #37d67a;
+    --warn: #ffb020;
+    --err: #ff5c5c;
+    --accent: #4c8dff;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+                 "Microsoft YaHei", sans-serif;
+    font-size: 14px;
+  }
+  header {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 18px 28px; border-bottom: 1px solid var(--line);
+    background: linear-gradient(180deg, #12182a, #0e1421);
+    position: sticky; top: 0; z-index: 5;
+  }
+  header h1 { font-size: 17px; margin: 0; font-weight: 600; letter-spacing: .3px; }
+  header .meta { color: var(--muted); font-size: 12px; display: flex; gap: 14px; }
+  main { padding: 22px 28px 60px; max-width: 1280px; margin: 0 auto; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 14px; }
+  .card {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+    padding: 16px 18px;
+  }
+  .card .label { color: var(--muted); font-size: 12px; }
+  .card .value { font-size: 26px; font-weight: 600; margin-top: 6px; }
+  .card .value.ok { color: var(--ok); }
+  .card .value.err { color: var(--err); }
+  section { margin-top: 26px; }
+  section h2 { font-size: 14px; font-weight: 600; color: var(--muted); margin: 0 0 10px; }
+  .box { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 10px 14px; border-bottom: 1px solid var(--line); font-size: 13px; }
+  th { color: var(--muted); font-weight: 500; background: var(--panel-2); }
+  tbody tr:last-child td { border-bottom: none; }
+  tbody tr { cursor: pointer; }
+  tbody tr:hover { background: rgba(76, 141, 255, .08); }
+  .pill { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 12px; }
+  .pill.online { background: rgba(55,214,122,.14); color: var(--ok); }
+  .pill.offline { background: rgba(255,92,92,.14); color: var(--err); }
+  .mono { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; }
+  .muted { color: var(--muted); }
+  .empty { padding: 22px; color: var(--muted); text-align: center; }
+  .errors .item { padding: 10px 14px; border-bottom: 1px solid var(--line); font-size: 12px; }
+  .errors .item:last-child { border-bottom: none; }
+  .errors .item .head { display: flex; gap: 10px; color: var(--muted); margin-bottom: 4px; }
+  .errors .item .level { color: var(--err); text-transform: uppercase; }
+  .drawer {
+    position: fixed; top: 0; right: 0; height: 100%; width: min(560px, 92vw);
+    background: var(--panel); border-left: 1px solid var(--line);
+    transform: translateX(100%); transition: transform .22s ease;
+    display: flex; flex-direction: column; z-index: 10;
+  }
+  .drawer.open { transform: translateX(0); }
+  .drawer header { position: static; background: var(--panel-2); padding: 14px 18px; }
+  .drawer .body { overflow: auto; padding: 16px 18px; flex: 1; }
+  .drawer pre {
+    background: #0e1421; border: 1px solid var(--line); border-radius: 8px;
+    padding: 12px; overflow: auto; font-size: 12px; line-height: 1.55; color: #b9c6e2;
+  }
+  button.close {
+    background: transparent; color: var(--muted); border: 1px solid var(--line);
+    border-radius: 8px; padding: 5px 12px; cursor: pointer;
+  }
+  .drawer .actions { display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
+  .drawer .actions button {
+    background: var(--panel-2); color: var(--text); border: 1px solid var(--line);
+    border-radius: 8px; padding: 6px 12px; cursor: pointer;
+  }
+  .drawer .actions button:disabled { opacity: .5; cursor: not-allowed; }
+  a { color: var(--accent); text-decoration: none; }
+  .ext-list { display: flex; gap: 10px; flex-wrap: wrap; padding: 14px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Kiosk 管理面板</h1>
+  <div class="meta">
+    <span id="serverMeta">连接中…</span>
+    <span id="clock"></span>
+  </div>
+</header>
+<main>
+  <div class="cards">
+    <div class="card"><div class="label">终端总数</div><div class="value" id="total">-</div></div>
+    <div class="card"><div class="label">在线</div><div class="value ok" id="online">-</div></div>
+    <div class="card"><div class="label">离线</div><div class="value err" id="offline">-</div></div>
+    <div class="card"><div class="label">SSE 连接</div><div class="value" id="sse">-</div></div>
+    <div class="card"><div class="label">错误日志</div><div class="value" id="errors">-</div></div>
+    <div class="card"><div class="label">最新更新包</div><div class="value" id="update" style="font-size:18px">-</div></div>
+  </div>
+
+  <section>
+    <h2>终端列表</h2>
+    <div class="box">
+      <table>
+        <thead><tr><th>终端 ID</th><th>状态</th><th>版本</th><th>最近心跳</th><th>来源地址</th></tr></thead>
+        <tbody id="terminals"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <h2>最近错误</h2>
+    <div class="box errors" id="errorList"></div>
+  </section>
+
+  <section id="extSection" style="display:none">
+    <h2>扩展页面</h2>
+    <div class="box ext-list" id="extList"></div>
+  </section>
+</main>
+
+<div class="drawer" id="drawer">
+  <header style="display:flex;justify-content:space-between;align-items:center">
+    <strong id="drawerTitle">终端详情</strong>
+    <button class="close" onclick="closeDrawer()">关闭</button>
+  </header>
+  <div class="body">
+    <div class="actions" id="drawerActions"></div>
+    <pre id="drawerBody">加载中…</pre>
+  </div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+  const params = new URLSearchParams(location.search);
+  const token = params.get("token") || sessionStorage.getItem("kioskPanelToken") || "";
+  if (params.get("token")) sessionStorage.setItem("kioskPanelToken", params.get("token"));
+
+  function api(path, options) {
+    const url = token ? path + (path.includes("?") ? "&" : "?") + "token=" + encodeURIComponent(token) : path;
+    const init = Object.assign({}, options || {});
+    init.headers = Object.assign({ "Accept": "application/json" }, init.headers || {});
+    if (init.body) init.headers["Content-Type"] = "application/json";
+    return fetch(url, init).then(function (res) {
+      return res.json().then(function (body) {
+        if (!res.ok || !body.ok) throw new Error(body.error || ("HTTP " + res.status));
+        return body.data;
+      });
+    });
+  }
+
+  function clearActions() {
+    document.getElementById("drawerActions").textContent = "";
+  }
+
+  function addAction(label, handler) {
+    const btn = document.createElement("button");
+    btn.textContent = label;
+    btn.onclick = function () {
+      btn.disabled = true;
+      handler().catch(function (err) { alert(err.message); })
+             .then(function () { btn.disabled = false; });
+    };
+    document.getElementById("drawerActions").appendChild(btn);
+  }
+
+  function setText(id, text) {
+    const el = document.getElementById(id);
+    if (el) el.textContent = text;
+  }
+
+  function ago(seconds) {
+    if (seconds < 60) return seconds + " 秒前";
+    if (seconds < 3600) return Math.floor(seconds / 60) + " 分钟前";
+    return Math.floor(seconds / 3600) + " 小时前";
+  }
+
+  let terminalsCache = [];
+
+  function renderOverview(data) {
+    setText("total", data.terminals.total);
+    setText("online", data.terminals.online);
+    setText("offline", data.terminals.offline);
+    setText("sse", data.sse_clients);
+    setText("errors", data.error_count);
+    const update = data.update && data.update.version ? data.update.version : "无";
+    setText("update", update);
+    setText("serverMeta", "v" + data.server.version + (data.server.demo ? " · 演示模式" : "") +
+      " · " + data.server.listen);
+
+    const extSection = document.getElementById("extSection");
+    const extList = document.getElementById("extList");
+    extList.textContent = "";
+    if (data.extensions && data.extensions.length) {
+      extSection.style.display = "";
+      data.extensions.forEach(function (item) {
+        const a = document.createElement("a");
+        a.href = "#";
+        a.textContent = item.title;
+        a.onclick = function (ev) {
+          ev.preventDefault();
+          showExtension(item.key, item.title);
+        };
+        extList.appendChild(a);
+      });
+    } else {
+      extSection.style.display = "none";
+    }
+  }
+
+  function renderTerminals(data) {
+    terminalsCache = data.items || [];
+    const body = document.getElementById("terminals");
+    body.textContent = "";
+    if (!terminalsCache.length) {
+      const tr = document.createElement("tr");
+      const td = document.createElement("td");
+      td.colSpan = 5; td.className = "empty"; td.textContent = "暂无终端上报心跳";
+      tr.appendChild(td); body.appendChild(tr);
+      return;
+    }
+    terminalsCache.forEach(function (item) {
+      const tr = document.createElement("tr");
+      tr.onclick = function () { showTerminal(item.client_id); };
+
+      const id = document.createElement("td");
+      id.className = "mono"; id.textContent = item.client_id;
+
+      const status = document.createElement("td");
+      const pill = document.createElement("span");
+      pill.className = "pill " + (item.online ? "online" : "offline");
+      pill.textContent = item.online ? "在线" : "离线";
+      status.appendChild(pill);
+
+      const version = document.createElement("td");
+      version.textContent = item.version || "-";
+
+      const seen = document.createElement("td");
+      seen.className = "muted"; seen.textContent = item.last_seen ? ago(item.age) : "-";
+
+      const addr = document.createElement("td");
+      addr.className = "mono muted"; addr.textContent = item.remote_addr || "-";
+
+      [id, status, version, seen, addr].forEach(function (cell) { tr.appendChild(cell); });
+      body.appendChild(tr);
+    });
+  }
+
+  function renderErrors(data) {
+    const box = document.getElementById("errorList");
+    box.textContent = "";
+    const items = data.items || [];
+    if (!items.length) {
+      const div = document.createElement("div");
+      div.className = "empty"; div.textContent = "暂无错误";
+      box.appendChild(div);
+      return;
+    }
+    items.forEach(function (item) {
+      const div = document.createElement("div");
+      div.className = "item";
+      const head = document.createElement("div");
+      head.className = "head";
+      const level = document.createElement("span");
+      level.className = "level"; level.textContent = item.level;
+      const client = document.createElement("span");
+      client.textContent = item.client_id;
+      head.appendChild(level); head.appendChild(client);
+      const line = document.createElement("div");
+      line.textContent = item.line;
+      div.appendChild(head); div.appendChild(line);
+      box.appendChild(div);
+    });
+  }
+
+  function sendCommand(clientId, command) {
+    return api("/panel/api/terminals/" + encodeURIComponent(clientId) + "/command", {
+      method: "POST",
+      body: JSON.stringify({ command: command })
+    });
+  }
+
+  function showTerminal(clientId) {
+    api("/panel/api/terminals/" + encodeURIComponent(clientId)).then(function (data) {
+      document.getElementById("drawerTitle").textContent = "终端 · " + clientId;
+      const logs = (data.logs || []).join("\n");
+      const info = {
+        client_id: data.client_id,
+        online: data.online,
+        version: data.version,
+        last_seen: data.last_seen,
+        age: data.age,
+        remote_addr: data.remote_addr,
+        status: data.status
+      };
+      document.getElementById("drawerBody").textContent =
+        JSON.stringify(info, null, 2) + "\n\n---- 最近日志 ----\n" + (logs || "（无）");
+      clearActions();
+      addAction("刷新页面", function () { return sendCommand(clientId, "reload"); });
+      addAction("重启终端", function () { return sendCommand(clientId, "restart"); });
+      addAction("触发更新", function () {
+        return api("/panel/api/update/trigger", {
+          method: "POST",
+          body: JSON.stringify({ client_id: clientId })
+        });
+      });
+      document.getElementById("drawer").classList.add("open");
+    }).catch(function (err) {
+      document.getElementById("drawerTitle").textContent = "加载失败";
+      document.getElementById("drawerBody").textContent = err.message;
+      clearActions();
+      document.getElementById("drawer").classList.add("open");
+    });
+  }
+
+  function showExtension(key, title) {
+    api("/panel/api/ext/" + encodeURIComponent(key)).then(function (data) {
+      document.getElementById("drawerTitle").textContent = "扩展 · " + title;
+      document.getElementById("drawerBody").textContent = JSON.stringify(data, null, 2);
+      clearActions();
+      document.getElementById("drawer").classList.add("open");
+    }).catch(function (err) {
+      document.getElementById("drawerTitle").textContent = "加载失败";
+      document.getElementById("drawerBody").textContent = err.message;
+      clearActions();
+      document.getElementById("drawer").classList.add("open");
+    });
+  }
+
+  window.closeDrawer = function () {
+    document.getElementById("drawer").classList.remove("open");
+  };
+
+  function refresh() {
+    Promise.all([
+      api("/panel/api/overview"),
+      api("/panel/api/terminals"),
+      api("/panel/api/errors?limit=100")
+    ]).then(function (values) {
+      renderOverview(values[0]);
+      renderTerminals(values[1]);
+      renderErrors(values[2]);
+    }).catch(function (err) {
+      setText("serverMeta", "刷新失败：" + err.message);
+    });
+    setText("clock", new Date().toLocaleTimeString());
+  }
+
+  refresh();
+  setInterval(refresh, 5000);
+})();
+</script>
+</body>
+</html>

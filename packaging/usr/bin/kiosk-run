@@ -1,0 +1,47 @@
+#!/bin/sh
+# kiosk-suite 启动器：只做环境收敛，业务逻辑全在 Python 包里。
+set -u
+
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+
+unset LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT PYTHONPATH PYTHONHOME PYTHONSTARTUP 2>/dev/null || true
+unset WEBKIT_INSPECTOR_SERVER GTK_MODULES GTK3_MODULES 2>/dev/null || true
+
+# WebKitGTK ≥ 2.40（4.1/6.0）默认启用 bubblewrap 沙箱，以 root 运行时常因无法创建
+# 用户命名空间而让渲染进程起不来（表现为白屏）。pre-login 场景本就以 root 运行、
+# 只加载本机 UI 且 connect-src 为 'none'，这里显式关闭沙箱以保证可用性。
+# 需要恢复沙箱时导出 KIOSK_WEBKIT_SANDBOX_FORCE=1。
+if [ "${KIOSK_WEBKIT_SANDBOX_FORCE:-0}" != "1" ]; then
+    WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1
+    export WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS
+fi
+
+# 固定 locale，避免 pre-login 环境缺少 LANG 导致中文变方块；
+# C.UTF-8 缺失时退到 C（Python 侧读配置文件已显式 UTF-8，不再依赖 locale）。
+if locale -a 2>/dev/null | grep -qi '^C\.utf-\?8$'; then
+    LC_ALL=C.UTF-8
+    LANG=C.UTF-8
+else
+    LC_ALL=C
+    LANG=C
+fi
+# 即使 locale 退化，也不让中文日志在 stderr 上抛 UnicodeEncodeError
+PYTHONIOENCODING=utf-8
+export LC_ALL LANG PYTHONIOENCODING
+
+# 记录 pid：exec 不会改变 pid，kioskctl/prerm 据此精确停止实例
+# （进程 argv 在 exec 后变成 "python3 -m kiosk"，按 kiosk-run 路径匹配是无效的）
+# 自检是一次性调用，不写 pid，免得留下过期的 pid 文件。
+pid_needed=1
+for arg in "$@"; do
+    if [ "$arg" = "--self-test" ]; then
+        pid_needed=0
+    fi
+done
+if [ "$pid_needed" -eq 1 ]; then
+    mkdir -p /run/kiosk 2>/dev/null || true
+    printf '%s\n' "$$" > /run/kiosk/kiosk.pid 2>/dev/null || true
+fi
+
+exec /usr/bin/python3 -m kiosk "$@"

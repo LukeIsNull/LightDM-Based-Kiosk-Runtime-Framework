@@ -1,0 +1,13 @@
+# kiosk-suite / LightDM GTK Greeter —— 登录界面的屏幕键盘
+#
+# 纯触屏设备上，"kiosk 退出后回到登录界面"这条回退路径如果没有屏幕键盘，
+# 就等于没有回退路径（用户无法输入密码）。本文件保证 greeter 自带键盘。
+#
+# 需要 onboard 已安装：apt install onboard
+# 若使用 slick-greeter，等价配置为：
+#   [Greeter]
+#   onscreen-keyboard=true
+
+[greeter]
+keyboard=onboard -l Phone
+a11y-states=+keyboard

@@ -221,3 +221,25 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+
+# ---------------------------------------------------------------------------
+# 项目专属（kiosk-suite）
+# ---------------------------------------------------------------------------
+# build-deb.sh 的输出产物
+/dist/
+/build/
+*.deb
+kiosk-suite-*.tar.gz
+
+# 工具生成的临时目录
+.screenshots/.tmp/
+.trae-html-share-packages/
+
+# 注意：packaging/usr/lib/kiosk/zinnia/ 下的 libzinnia.so.0 与
+# handwriting-zh_CN.model 是随包分发的第三方运行时，必须提交，不能忽略。
+
+# 上游模板的 'lib/' 会匹配到 packaging/usr/lib/，导致打包文件被整体忽略。
+# 先解锁该目录，再逐层放行（git 不允许对已忽略目录内的文件直接取反）。
+!packaging/usr/lib/
+!packaging/usr/lib/**

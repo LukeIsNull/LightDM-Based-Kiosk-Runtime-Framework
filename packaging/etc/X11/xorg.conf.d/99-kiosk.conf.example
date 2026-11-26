@@ -1,0 +1,13 @@
+# kiosk-suite / Xorg 加固（可选，默认不启用）
+#
+# 只在"机器物理上锁在机柜/前台、只接触屏"的场景启用。
+#   DontVTSwitch : 禁止 Ctrl+Alt+F1..F12 切到文本控制台
+#   DontZap      : 禁止 Ctrl+Alt+Backspace 杀掉 X
+#
+# 注意：这两个开关对 greeter 同样生效，排障前请先通过 SSH 或
+#      kioskctl disable 恢复，否则可能"连控制台都进不去"。
+
+Section "ServerFlags"
+    Option "DontVTSwitch" "true"
+    Option "DontZap" "true"
+EndSection

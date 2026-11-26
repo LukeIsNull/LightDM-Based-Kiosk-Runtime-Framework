@@ -1,0 +1,26 @@
+[[source]]
+url = "https://pypi.org/simple"
+verify_ssl = true
+name = "pypi"
+
+# ---------------------------------------------------------------------------
+# 运行时不依赖任何 PyPI 包，因此 [packages] / [dev-packages] 保持为空。
+#
+# 框架只用 Python 标准库；下面这些属于「系统包」，pip 装不了也不要装：
+#   python3-gi / gir1.2-gtk-3.0 / gir1.2-webkit2-4.0  ← GTK + WebKit 前端
+#   python3-pyudev                                    ← 外设热插拔（可选，缺失时回退轮询）
+#   zinnia + tegaki-zinnia-simplified-chinese          ← 手写识别引擎与模型
+#
+# 安装系统依赖见 docs/INSTALL.md §1；打包依赖见 README §6。
+# ---------------------------------------------------------------------------
+[packages]
+
+[dev-packages]
+
+[requires]
+# 生产目标是 UOS 20 自带的 python3.7；这里写 "3" 是为了开发机（3.8+）也能直接
+# 建环境，代码本身保持 3.7 兼容（不用 walrus、不用 PEP 604 联合类型语法）。
+python_version = "3"
+
+[scripts]
+test = "python -m unittest discover -s tests -v"

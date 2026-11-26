@@ -1,0 +1,100 @@
+#!/bin/sh
+set -e
+
+case "$1" in
+    configure|abort-upgrade|abort-remove|abort-deconfigure)
+        ;;
+    *)
+        echo "postinst called with unknown argument '$1'" >&2
+        exit 1
+        ;;
+esac
+
+# 运行目录与日志目录
+install -d -m 0755 /run/kiosk
+install -d -m 0755 /var/log/kiosk
+install -d -m 0755 /etc/kiosk
+# Server 默认数据库 / 更新包 / 文件下发目录
+install -d -m 0755 /var/lib/kiosk
+
+# 脚本权限（打包时已设置，这里再兜一层，避免 umask 影响）
+chmod 0755 /usr/bin/kiosk-run 2>/dev/null || true
+chmod 0755 /usr/lib/kiosk/kiosk-session.sh 2>/dev/null || true
+chmod 0755 /usr/sbin/kioskctl 2>/dev/null || true
+chown root:root /usr/bin/kiosk-run /usr/lib/kiosk/kiosk-session.sh /usr/sbin/kioskctl 2>/dev/null || true
+
+# 前端目录与配置文件均为 root 所有、不可被非属主写入
+chown -R root:root /usr/share/kiosk-ui 2>/dev/null || true
+chmod -R go-w /usr/share/kiosk-ui 2>/dev/null || true
+# 配置里含退出 PIN 与后端令牌，仅允许 root 读取
+chmod 0600 /etc/kiosk/config.ini 2>/dev/null || true
+chown root:root /etc/kiosk/config.ini 2>/dev/null || true
+chmod 0644 /etc/kiosk/security.sha256 2>/dev/null || true
+
+# 旧版本把运维脚本装在 /usr/local（现移到 /usr/sbin 与 /usr/lib/kiosk），
+# dpkg 只删它自己记录的文件，残留副本必须手工清掉，否则会留下过期的 kioskctl。
+rm -f /usr/local/bin/kiosk-session.sh /usr/local/bin/kioskctl 2>/dev/null || true
+
+# 旧版本把会话脚本放在 /usr/local/bin，升级后路径已改为 /usr/lib/kiosk。
+# 生效配置若仍指向旧路径，LightDM 会因脚本不存在而停掉 X Server（黑屏）。
+OLD_HOOK=/etc/lightdm/lightdm.conf.d/60-kiosk.conf
+if [ -f "$OLD_HOOK" ] && grep -q '/usr/local/bin/kiosk-session.sh' "$OLD_HOOK"; then
+    sed -i 's#/usr/local/bin/kiosk-session\.sh#/usr/lib/kiosk/kiosk-session.sh#' "$OLD_HOOK"
+    echo "kiosk-suite: 已把 LightDM 钩子迁移到 /usr/lib/kiosk/kiosk-session.sh"
+fi
+
+# 说明：这里**不启用** kiosk 模式。安装即锁机是事故，必须由管理员显式执行
+#   kioskctl enable
+# 之后才会写入 LightDM 实际生效的配置。
+if [ -f /etc/lightdm/lightdm.conf.d/60-kiosk.conf ]; then
+    echo "kiosk-suite: 检测到 kiosk 模式已启用（60-kiosk.conf 存在）"
+else
+    echo "kiosk-suite: kiosk 模式未启用，执行 'kioskctl enable' 后生效"
+fi
+
+# 桌面图标：让运维可以双击图标做启动检查并进入 kiosk。
+# .desktop 已装到 /usr/share/applications，这里额外放到现有用户与新用户的桌面目录。
+DESKTOP_FILE=/usr/share/applications/kiosk-preflight.desktop
+
+install_desktop_for() {
+    _home="$1"
+    _user="$2"
+    [ -d "$_home" ] || return 0
+    _desk=""
+    if [ -f "$_home/.config/user-dirs.dirs" ]; then
+        _desk=$(sed -n 's/^XDG_DESKTOP_DIR="\(.*\)"$/\1/p' "$_home/.config/user-dirs.dirs" 2>/dev/null | head -n1)
+    fi
+    case "$_desk" in
+        '$HOME'*) _desk="$_home${_desk#\$HOME}" ;;
+        /*) ;;
+        *) _desk="$_home/Desktop" ;;
+    esac
+    [ -d "$_desk" ] || return 0
+    cp -f "$DESKTOP_FILE" "$_desk/kiosk-preflight.desktop" 2>/dev/null || return 0
+    chmod 0755 "$_desk/kiosk-preflight.desktop" 2>/dev/null || true
+    chown "$_user" "$_desk/kiosk-preflight.desktop" 2>/dev/null || true
+}
+
+if [ -f "$DESKTOP_FILE" ]; then
+    # 新用户桌面模板
+    install -d -m 0755 /etc/skel/Desktop 2>/dev/null || true
+    if [ -d /etc/skel/Desktop ]; then
+        cp -f "$DESKTOP_FILE" /etc/skel/Desktop/kiosk-preflight.desktop 2>/dev/null || true
+        chmod 0755 /etc/skel/Desktop/kiosk-preflight.desktop 2>/dev/null || true
+    fi
+    # 现有用户（含 root）
+    for _home in /root /home/*; do
+        [ -d "$_home" ] || continue
+        _owner=$(stat -c '%U' "$_home" 2>/dev/null || echo root)
+        install_desktop_for "$_home" "$_owner"
+    done
+fi
+
+# 语法自检（不启动图形界面，不需要 X）
+if /usr/bin/kiosk-run --self-test >/var/log/kiosk/postinst-selftest.log 2>&1; then
+    echo "kiosk-suite: 自检通过（详见 /var/log/kiosk/postinst-selftest.log）"
+else
+    echo "kiosk-suite: 自检未通过，请查看 /var/log/kiosk/postinst-selftest.log"
+fi
+
+exit 0

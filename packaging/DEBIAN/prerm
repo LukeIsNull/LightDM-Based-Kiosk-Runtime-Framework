@@ -1,0 +1,54 @@
+#!/bin/sh
+set -e
+
+case "$1" in
+    remove)
+        # 卸载时必须先把 LightDM 钩子摘掉：脚本随包删除后，display-setup-script
+        # 指向不存在的文件会返回非 0，LightDM 会因此停掉 X Server，
+        # 现场表现就是"卸载后重启黑屏、没有登录界面"。
+        rm -f /etc/lightdm/lightdm.conf.d/60-kiosk.conf \
+              /etc/lightdm/lightdm-gtk-greeter.conf.d/50-kiosk-osk.conf \
+              /etc/kiosk/lightdm-original-hook 2>/dev/null || true
+        ;;
+    *)
+        # upgrade/deconfigure/failed-upgrade：保留启用状态，由管理员自己决定
+        ;;
+esac
+
+# 卸载/升级前必须先让 kiosk 退出，否则 display-setup-script 仍在阻塞，
+# LightDM 会一直停在"黑屏"状态，看起来像卸载/升级失败。
+install -d -m 0755 /run/kiosk 2>/dev/null || true
+touch /run/kiosk/stop 2>/dev/null || true
+
+# 注意：kiosk-run 用 exec 启动 python3，进程 argv 已是 "python3 -m kiosk ..."，
+# 按启动器路径匹配的 pkill 杀不掉它；这里按 pid 文件 + argv 双重匹配，
+# 但必须排除 "python3 -m kiosk server/preflight"，否则升级时会误杀后端服务。
+_kiosk_pids() {
+    _pid=""
+    if [ -s /run/kiosk/kiosk.pid ]; then
+        _pid=$(cat /run/kiosk/kiosk.pid 2>/dev/null) || _pid=""
+        if [ -n "${_pid:-}" ]; then
+            case "$(tr '\0' ' ' <"/proc/$_pid/cmdline" 2>/dev/null || true)" in
+                *"-m kiosk server"*|*"-m kiosk preflight"*) ;;
+                *"-m kiosk"*) echo "$_pid"; return 0 ;;
+            esac
+        fi
+    fi
+    for _p in $(pgrep -f 'python3 -m kiosk' 2>/dev/null); do
+        case "$(tr '\0' ' ' <"/proc/$_p/cmdline" 2>/dev/null || true)" in
+            *"-m kiosk server"*|*"-m kiosk preflight"*) continue ;;
+            *"-m kiosk"*) echo "$_p" ;;
+        esac
+    done
+}
+
+_pids=$(_kiosk_pids)
+if [ -n "$_pids" ]; then
+    echo "$_pids" | xargs -r kill -TERM 2>/dev/null || true
+    sleep 1
+    _pids=$(_kiosk_pids)
+    [ -n "$_pids" ] && echo "$_pids" | xargs -r kill -KILL 2>/dev/null || true
+fi
+rm -f /run/kiosk/kiosk.pid 2>/dev/null || true
+
+exit 0
