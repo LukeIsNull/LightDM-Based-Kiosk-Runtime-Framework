@@ -3,6 +3,7 @@
     python3 -m kiosk client [--config ...]     Kiosk Client（显示终端，旧行为默认值）
     python3 -m kiosk server [--config ...]     Kiosk Server（后端服务）
     python3 -m kiosk preflight [--headless]    启动检查
+    python3 -m kiosk scaffold <kind> <name>    按插槽模板生成扩展骨架（AI 辅助开发）
 
 兼容历史调用：
     python3 -m kiosk --config /etc/kiosk/config.ini   → client
@@ -14,7 +15,7 @@ from __future__ import annotations
 import sys
 from typing import Optional
 
-_MODES = ("client", "server", "preflight")
+_MODES = ("client", "server", "preflight", "scaffold")
 
 
 def main(argv: Optional[list] = None) -> int:
@@ -30,6 +31,9 @@ def main(argv: Optional[list] = None) -> int:
     if mode == "preflight":
         from .services.preflight import main as preflight_main
         return preflight_main(rest)
+    if mode == "scaffold":
+        from .scaffold import main as scaffold_main
+        return scaffold_main(rest)
 
     from .client.app import main as client_main
     return client_main(rest)

@@ -1,6 +1,6 @@
 """扩展自动发现。
 
-扩展目录约定（与 ARCHITECTURE.md 一致）：
+扩展目录约定（与 docs/DEVELOPMENT.md 一致）：
 
     <extensions_dir>/client/*.py    Client 侧扩展（命令、端点、外设、Probe...）
     <extensions_dir>/server/*.py    Server 侧扩展（业务服务、数据库、面板页面）

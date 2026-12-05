@@ -51,9 +51,21 @@
   tbody tr:last-child td { border-bottom: none; }
   tbody tr { cursor: pointer; }
   tbody tr:hover { background: rgba(76, 141, 255, .08); }
+  #channels tr { cursor: default; }
   .pill { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 12px; }
   .pill.online { background: rgba(55,214,122,.14); color: var(--ok); }
   .pill.offline { background: rgba(255,92,92,.14); color: var(--err); }
+  .pill.pending { background: rgba(255,176,32,.16); color: var(--warn); }
+  .pill.approved { background: rgba(55,214,122,.14); color: var(--ok); }
+  .pill.denied { background: rgba(255,92,92,.14); color: var(--err); }
+  .pill.revoked { background: rgba(139,151,179,.16); color: var(--muted); }
+  .row-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+  .row-actions button {
+    background: var(--panel-2); color: var(--text); border: 1px solid var(--line);
+    border-radius: 6px; padding: 3px 10px; cursor: pointer; font-size: 12px;
+  }
+  .row-actions button:hover { border-color: var(--accent); }
+  .row-actions button.danger:hover { border-color: var(--err); }
   .mono { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; }
   .muted { color: var(--muted); }
   .empty { padding: 22px; color: var(--muted); text-align: center; }
@@ -102,6 +114,7 @@
     <div class="card"><div class="label">在线</div><div class="value ok" id="online">-</div></div>
     <div class="card"><div class="label">离线</div><div class="value err" id="offline">-</div></div>
     <div class="card"><div class="label">SSE 连接</div><div class="value" id="sse">-</div></div>
+    <div class="card"><div class="label">待审批接入</div><div class="value" id="pending">-</div></div>
     <div class="card"><div class="label">错误日志</div><div class="value" id="errors">-</div></div>
     <div class="card"><div class="label">最新更新包</div><div class="value" id="update" style="font-size:18px">-</div></div>
   </div>
@@ -112,6 +125,16 @@
       <table>
         <thead><tr><th>终端 ID</th><th>状态</th><th>版本</th><th>最近心跳</th><th>来源地址</th></tr></thead>
         <tbody id="terminals"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <h2>接入审批（首次订阅）</h2>
+    <div class="box">
+      <table>
+        <thead><tr><th>终端 ID</th><th>状态</th><th>频道</th><th>申请时间</th><th>来源</th><th>操作</th></tr></thead>
+        <tbody id="channels"></tbody>
       </table>
     </div>
   </section>
@@ -191,6 +214,7 @@
     setText("online", data.terminals.online);
     setText("offline", data.terminals.offline);
     setText("sse", data.sse_clients);
+    setText("pending", data.channels ? data.channels.pending : 0);
     setText("errors", data.error_count);
     const update = data.update && data.update.version ? data.update.version : "无";
     setText("update", update);
@@ -251,6 +275,92 @@
       addr.className = "mono muted"; addr.textContent = item.remote_addr || "-";
 
       [id, status, version, seen, addr].forEach(function (cell) { tr.appendChild(cell); });
+      body.appendChild(tr);
+    });
+  }
+
+  var CHANNEL_LABELS = {
+    pending: "待审批", approved: "已批准", active: "已激活",
+    denied: "已拒绝", revoked: "已吊销", unknown: "未知"
+  };
+
+  function formatTime(ts) {
+    if (!ts) return "-";
+    try { return new Date(ts * 1000).toLocaleString(); } catch (err) { return "-"; }
+  }
+
+  function channelAction(clientId, action) {
+    return api("/panel/api/channels/" + encodeURIComponent(clientId) + "/" + action, {
+      method: "POST",
+      body: JSON.stringify({})
+    });
+  }
+
+  function renderChannels(data) {
+    var body = document.getElementById("channels");
+    body.textContent = "";
+    var items = (data && data.items) || [];
+    if (!items.length) {
+      var tr = document.createElement("tr");
+      var td = document.createElement("td");
+      td.colSpan = 6; td.className = "empty"; td.textContent = "暂无终端申请接入";
+      tr.appendChild(td); body.appendChild(tr);
+      return;
+    }
+    items.forEach(function (item) {
+      var tr = document.createElement("tr");
+
+      var id = document.createElement("td");
+      id.className = "mono"; id.textContent = item.client_id;
+
+      var status = document.createElement("td");
+      var pill = document.createElement("span");
+      var state = String(item.state || "unknown");
+      pill.className = "pill " + state;
+      pill.textContent = CHANNEL_LABELS[state] || state;
+      status.appendChild(pill);
+
+      var channel = document.createElement("td");
+      channel.className = "mono muted"; channel.textContent = item.channel_id || "-";
+
+      var created = document.createElement("td");
+      created.className = "muted"; created.textContent = formatTime(item.created_at);
+
+      var addr = document.createElement("td");
+      addr.className = "mono muted"; addr.textContent = item.remote_addr || "-";
+
+      var ops = document.createElement("td");
+      var box = document.createElement("div");
+      box.className = "row-actions";
+      if (state === "pending" || state === "denied" || state === "revoked") {
+        var approve = document.createElement("button");
+        approve.textContent = "批准";
+        approve.onclick = function () {
+          approve.disabled = true;
+          channelAction(item.client_id, "approve")
+            .catch(function (err) { alert(err.message); })
+            .then(function () { approve.disabled = false; refresh(); });
+        };
+        box.appendChild(approve);
+      }
+      if (state !== "denied" && state !== "revoked") {
+        var deny = document.createElement("button");
+        deny.className = "danger";
+        deny.textContent = state === "pending" ? "拒绝" : "吊销";
+        deny.onclick = function () {
+          deny.disabled = true;
+          var action = state === "pending" ? "deny" : "revoke";
+          channelAction(item.client_id, action)
+            .catch(function (err) { alert(err.message); })
+            .then(function () { deny.disabled = false; refresh(); });
+        };
+        box.appendChild(deny);
+      }
+      ops.appendChild(box);
+
+      [id, status, channel, created, addr, ops].forEach(function (cell) {
+        tr.appendChild(cell);
+      });
       body.appendChild(tr);
     });
   }
@@ -344,11 +454,13 @@
     Promise.all([
       api("/panel/api/overview"),
       api("/panel/api/terminals"),
+      api("/panel/api/channels"),
       api("/panel/api/errors?limit=100")
     ]).then(function (values) {
       renderOverview(values[0]);
       renderTerminals(values[1]);
-      renderErrors(values[2]);
+      renderChannels(values[2]);
+      renderErrors(values[3]);
     }).catch(function (err) {
       setText("serverMeta", "刷新失败：" + err.message);
     });

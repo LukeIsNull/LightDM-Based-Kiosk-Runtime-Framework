@@ -1,4 +1,6 @@
-"""kiosk-suite —— 通用 Kiosk 运行时框架（Client 显示终端 + 可选 Kiosk Server）。
+"""LightDM-Based Kiosk Runtime Framework（包名 kiosk-suite）。
+
+由 Client 显示终端 + 可选 Kiosk Server 组成。
 
 模块划分（与代码目录一一对应）：
     kiosk.client       显示终端运行时（窗口、Bridge、命令、API、SSE、心跳、日志上传）

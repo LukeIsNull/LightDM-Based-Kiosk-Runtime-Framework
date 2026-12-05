@@ -20,6 +20,13 @@ EVENT_SCREENSAVER_UPDATED = "screensaver_updated"
 EVENT_REMOTE_COMMAND = "remote_command"
 EVENT_NOTICE = "notice"
 
+# ---------- 首次订阅（接入审批）事件 ----------
+# 与 shared/templates.py 的 MSG_CHANNEL_* 对应：消息类型描述“协议语义”，
+# 事件名描述“SSE 传输时的 event 字段”，两者保持一一对应便于排查。
+EVENT_CHANNEL_APPROVED = "channel_approved"
+EVENT_CHANNEL_DENIED = "channel_denied"
+EVENT_CHANNEL_REVOKED = "channel_revoked"
+
 SSE_EVENTS = (
     EVENT_CONNECTED,
     EVENT_UPDATE_AVAILABLE,
@@ -27,6 +34,9 @@ SSE_EVENTS = (
     EVENT_SCREENSAVER_UPDATED,
     EVENT_REMOTE_COMMAND,
     EVENT_NOTICE,
+    EVENT_CHANNEL_APPROVED,
+    EVENT_CHANNEL_DENIED,
+    EVENT_CHANNEL_REVOKED,
 )
 
 # 允许 Server 通过 SSE 下发的远程命令（白名单，绝不下发任意可执行内容）

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 构建 kiosk-suite 的 deb 安装包与源码包。
+# 构建 LightDM-Based Kiosk Runtime Framework（包名 kiosk-suite）的 deb 与源码包。
 #
 # 用法：
 #   ./build-deb.sh              # 构建 dist/kiosk-suite_1.0.0_amd64.deb
@@ -71,9 +71,13 @@ cp -a "$ROOT/extensions/." "$PKGROOT/usr/lib/kiosk/extensions/"
 find "$PKGROOT/usr/lib/kiosk/extensions" -name '__pycache__' -type d -prune -exec rm -rf {} +
 
 # 2.4 文档（含许可与第三方组件声明）
-install -m 0644 "$ROOT/README.md"      "$PKGROOT/usr/share/doc/$PKG/README.md"
-install -m 0644 "$ROOT/docs/INSTALL.md" "$PKGROOT/usr/share/doc/$PKG/INSTALL.md"
-install -m 0644 "$ROOT/LICENSE"        "$PKGROOT/usr/share/doc/$PKG/LICENSE"
+# README 里的 docs/xxx.md 相对链接在安装后也要能打开，因此把 docs 目录一并装入。
+install -m 0644 "$ROOT/README.md"          "$PKGROOT/usr/share/doc/$PKG/README.md"
+install -m 0644 "$ROOT/docs/INSTALL.md"     "$PKGROOT/usr/share/doc/$PKG/INSTALL.md"
+install -m 0644 "$ROOT/docs/DEVELOPMENT.md" "$PKGROOT/usr/share/doc/$PKG/DEVELOPMENT.md"
+install -d -m 0755 "$PKGROOT/usr/share/doc/$PKG/docs"
+cp -a "$ROOT/docs/." "$PKGROOT/usr/share/doc/$PKG/docs/"
+install -m 0644 "$ROOT/LICENSE"            "$PKGROOT/usr/share/doc/$PKG/LICENSE"
 install -m 0644 "$ROOT/licenses/LGPL-2.1.txt" \
                 "$PKGROOT/usr/share/doc/$PKG/LGPL-2.1.txt"
 install -m 0644 "$ROOT/THIRD-PARTY-NOTICES.md" \

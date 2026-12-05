@@ -1,5 +1,5 @@
 [Unit]
-Description=Kiosk Suite Backend Service
+Description=LightDM-Based Kiosk Runtime Framework - Backend Service
 Documentation=file:///usr/share/doc/kiosk-suite/INSTALL.md
 After=network-online.target
 Wants=network-online.target

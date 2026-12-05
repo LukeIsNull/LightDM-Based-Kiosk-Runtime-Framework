@@ -36,6 +36,8 @@ def overview(runtime) -> dict:
         "error_count": runtime.logs.error_count(),
         "update": runtime.updates.latest("") or {},
         "extensions": extension_pages(runtime),
+        # 接入审批概览：面板卡片“待审批”直接读这里
+        "channels": _channels_summary(runtime),
     }
 
 
@@ -86,6 +88,51 @@ def extension_data(runtime, key: str, query: dict) -> Optional[dict]:
     except Exception as exc:                       # noqa: BLE001
         return {"error": "扩展页面执行失败：%s" % exc}
     return data if isinstance(data, dict) else {"data": data}
+
+
+# --------------------------------------------------------------------------- 接入审批
+_EMPTY_CHANNELS = {"mode": "off", "total": 0, "pending": 0,
+                   "approved": 0, "active": 0, "denied": 0, "revoked": 0}
+
+
+def _manager(runtime):
+    return getattr(runtime, "channels", None)
+
+
+def _channels_summary(runtime) -> dict:
+    """兼容没有消息通道的旧运行时/测试，避免面板整体 500。"""
+    manager = _manager(runtime)
+    return manager.summary() if manager is not None else dict(_EMPTY_CHANNELS)
+
+
+def channels(runtime) -> dict:
+    """管理面板的接入审批列表；密钥字段永远不返回。"""
+    manager = _manager(runtime)
+    if manager is None:
+        return {"mode": "off", "summary": dict(_EMPTY_CHANNELS), "items": []}
+    return {"mode": manager.mode, "summary": manager.summary(),
+            "items": manager.list_all()}
+
+
+def approve_channel(runtime, client_id: str, note: str = "") -> dict:
+    manager = _manager(runtime)
+    if manager is None:
+        raise ValueError("当前运行时没有启用消息通道")
+    return manager.approve(client_id, note).public()
+
+
+def deny_channel(runtime, client_id: str, reason: str = "") -> dict:
+    manager = _manager(runtime)
+    if manager is None:
+        raise ValueError("当前运行时没有启用消息通道")
+    return manager.deny(client_id, reason).public()
+
+
+def revoke_channel(runtime, client_id: str, reason: str = "") -> dict:
+    manager = _manager(runtime)
+    if manager is None:
+        raise ValueError("当前运行时没有启用消息通道")
+    return manager.revoke(client_id, reason).public()
 
 
 # --------------------------------------------------------------------------- 远程操作

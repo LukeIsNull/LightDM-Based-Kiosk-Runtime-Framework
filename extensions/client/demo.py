@@ -10,6 +10,31 @@ import os
 import time
 from typing import Dict, Optional, Tuple
 
+from kiosk.shared.templates import FrontendSlot
+
+
+# --------------------------------------------------------------------------- 插槽模板
+class DemoFrontendSlot(FrontendSlot):
+    """演示“前端插槽模板”：AI 生成业务代码时可以照这个骨架扩展。
+
+    关键点：
+        * template_id 全局唯一，日志会自动落在 ``kiosk.slot.demo_frontend``；
+        * update() 对应架构图里的 “update function”；
+        * 注册钩子统一叫 ``register_slot_templates``。
+    """
+
+    kind = "frontend"
+    template_id = "demo_frontend"
+    description = "演示前端插槽：接收更新并回显"
+
+    def update(self, payload, ctx=None):
+        self.logger.info("演示插槽收到更新: %s", sorted((payload or {}).keys()))
+        return payload
+
+
+def register_slot_templates(registry) -> None:
+    registry.register("demo_frontend", DemoFrontendSlot())
+
 
 # --------------------------------------------------------------------------- 命令
 def register_client_commands(registry) -> None:

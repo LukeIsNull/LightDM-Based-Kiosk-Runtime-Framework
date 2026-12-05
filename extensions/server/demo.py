@@ -7,6 +7,51 @@ from __future__ import annotations
 
 import time
 
+from kiosk.shared.templates import ApiSlot, PanelSlot
+
+
+# --------------------------------------------------------------------------- 插槽模板
+class DemoApiSlot(ApiSlot):
+    """演示“接口插槽模板”：与 register_services 配合暴露 HTTP 接口。
+
+    对应架构图右栏 “api slot → panel function / publish function”：
+        * call()  处理业务调用；
+        * panel() 给管理面板提供统计；
+        * publish() 可向已批准终端推送消息（由框架的 MessageChannelManager 实现）。
+    """
+
+    kind = "api"
+    template_id = "demo_api"
+    description = "演示接口插槽：返回服务端统计"
+
+    def call(self, payload, ctx=None):
+        runtime = getattr(ctx, "runtime", None)
+        return {
+            "ok": True,
+            "data": {
+                "services": list(runtime.services.keys()) if runtime else [],
+                "terminals": runtime.terminals.summary() if runtime else {},
+            },
+        }
+
+
+class DemoPanelSlot(PanelSlot):
+    kind = "panel"
+    template_id = "demo_panel"
+    description = "演示面板插槽：展示终端与频道概览"
+
+    def panel(self, runtime):
+        return {
+            "template": self.qualified_id,
+            "terminals": runtime.terminals.summary(),
+            "channels": runtime.channels.summary(),
+        }
+
+
+def register_slot_templates(registry) -> None:
+    registry.register("demo_api", DemoApiSlot())
+    registry.register("demo_panel", DemoPanelSlot())
+
 
 def register_services(registry) -> None:
     # 简单 callable 形式：自动暴露为 POST /api/v1/service/stats

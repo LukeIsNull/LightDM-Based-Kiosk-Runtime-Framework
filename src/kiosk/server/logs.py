@@ -12,7 +12,7 @@ import re
 import threading
 import time
 from collections import deque
-from typing import Deque, Dict, List, Optional
+from typing import Deque, List, Optional
 
 from ..shared.config import sanitize_client_id, sanitize_for_display
 

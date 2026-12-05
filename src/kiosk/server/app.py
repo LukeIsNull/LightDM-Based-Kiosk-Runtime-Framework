@@ -22,10 +22,12 @@ from typing import Optional
 from .. import __version__
 from ..shared.config import CONF_PATH, ConfigError, load_server_config
 from ..shared.loader import discover_modules
-from ..shared.logging_setup import setup as setup_logging
+from ..shared.logging_setup import resolve_log_file, setup as setup_logging
 from ..shared.security import harden_environment
 from ..shared.slots import SlotLoader
+from ..shared.templates import TemplateRegistry
 from .api import ApiHandler, ApiServer, ServerKernel
+from .channel import MessageChannelManager
 from .database import DatabaseRegistry, MemoryProvider, build_database
 from .demo import register_demo_services
 from .files import FileRepository
@@ -43,20 +45,24 @@ DEFAULT_LOG = "/var/log/kiosk/server.log"
 
 class ServerRuntime:
     def __init__(self, cfg, db, services: ServiceRegistry,
-                 panel_extensions: Optional[PanelExtensionRegistry] = None) -> None:
+                 panel_extensions: Optional[PanelExtensionRegistry] = None,
+                 templates: Optional[TemplateRegistry] = None) -> None:
         self.cfg = cfg
         self.db = db
         self.services = services
         self.panel_extensions = panel_extensions or PanelExtensionRegistry()
+        self.templates = templates or TemplateRegistry("server")
         self.routes = compile_routes(services)
         self.updates = UpdateRepository(cfg.update_repo)
         self.files = FileRepository(cfg.file_repo)
         self.logs = LogStore(cfg.log_dir)
         self.terminals = TerminalRegistry(cfg.heartbeat_timeout)
         self.sse = SSEBroker()
+        # 消息通道要在 SSEBroker 之后创建：审批结果需要借用 broker 推给已连接终端。
+        self.channels = MessageChannelManager(cfg.channel_mode, self.sse)
         self.kernel = ServerKernel(
-            cfg, db, services, self.routes, self.sse,
-            self.terminals, self.logs, self.updates, self.files,
+            cfg, db, services, self.routes, self.sse, self.channels,
+            self.terminals, self.logs, self.updates, self.files, self.templates,
         )
         self._stop = threading.Event()
         self._api_server: Optional[ApiServer] = None
@@ -106,47 +112,37 @@ class ServerRuntime:
 # --------------------------------------------------------------------------- 插槽装配
 def load_server_extensions(cfg, services: ServiceRegistry,
                            databases: DatabaseRegistry,
-                           panels: PanelExtensionRegistry) -> None:
+                           panels: PanelExtensionRegistry,
+                           templates: TemplateRegistry) -> None:
     modules = discover_modules(cfg.extensions_dir, "server")
     SlotLoader.load(modules, "register_services", services)
     SlotLoader.load(modules, "register_database", databases)
     SlotLoader.load(modules, "register_panel_pages", panels)
+    # 新增的插槽模板钩子：扩展可以用一个函数注册任意 kind 的模板，
+    # 模板自带唯一 logger，并会出现在 GET /api/v1/slots 与管理面板里。
+    SlotLoader.load(modules, "register_slot_templates", templates)
 
 
 def build_runtime(cfg) -> ServerRuntime:
     services = ServiceRegistry()
     databases = DatabaseRegistry()
     panels = PanelExtensionRegistry()
+    templates = TemplateRegistry("server")
 
     # 演示服务先注册，业务扩展后注册即可覆盖
     if cfg.demo_mode:
         register_demo_services(services)
-    load_server_extensions(cfg, services, databases, panels)
+    load_server_extensions(cfg, services, databases, panels, templates)
 
     if cfg.demo_mode and len(databases) == 0:
         db = MemoryProvider()
         LOG.info("演示模式使用内存数据库")
     else:
         db = build_database(cfg, databases)
-    return ServerRuntime(cfg, db, services, panels)
+    return ServerRuntime(cfg, db, services, panels, templates)
 
 
 # --------------------------------------------------------------------------- 入口
-def _log_file(path_arg: Optional[str]) -> Optional[str]:
-    candidates = [path_arg] if path_arg else [DEFAULT_LOG,
-                                             os.path.join(os.path.expanduser("~"),
-                                                          "kiosk-server.log")]
-    for candidate in candidates:
-        if not candidate:
-            continue
-        try:
-            os.makedirs(os.path.dirname(candidate) or ".", exist_ok=True)
-            return candidate
-        except OSError:
-            continue
-    return None
-
-
 def main(argv: Optional[list] = None) -> int:
     parser = argparse.ArgumentParser(prog="kiosk server", description="Kiosk Server 后端服务")
     parser.add_argument("--config", default=None, help="配置文件路径（默认 /etc/kiosk/config.ini）")
@@ -162,7 +158,8 @@ def main(argv: Optional[list] = None) -> int:
     harden_environment()
     if args.extensions_dir:
         os.environ["KIOSK_EXTENSIONS_DIR"] = args.extensions_dir
-    setup_logging(log_file=_log_file(args.log_file), level=logging.INFO)
+    setup_logging(log_file=resolve_log_file(args.log_file, DEFAULT_LOG, "kiosk-server.log"),
+                  level=logging.INFO)
 
     cfg_path = args.config or CONF_PATH
     try:

@@ -35,20 +35,21 @@ from ..peripherals.manager import PeripheralManager, ProviderRegistry
 from ..services import updater
 from ..services.download import DownloadError, download
 from ..services.scheduler import OneShotWorker, Poller
-from ..services.screensaver import (ApiScreensaverProvider, ScreensaverCache,
-                                    ScreensaverError)
+from ..services.screensaver import ApiScreensaverProvider, ScreensaverCache
 from ..services.updater import ApiUpdateProvider, UpdateError
 from ..shared.config import (CONF_PATH, ClientConfig, ConfigError, load_client_config,
                              sanitize_client_id, verify_assets)
 from ..shared.loader import discover_modules
-from ..shared.logging_setup import sd_notify, setup as setup_logging
+from ..shared.logging_setup import resolve_log_file, sd_notify, setup as setup_logging
 from ..shared.protocol import (EVENT_CONFIG_CHANGED, EVENT_NOTICE,
                                EVENT_REMOTE_COMMAND, EVENT_SCREENSAVER_UPDATED,
                                EVENT_UPDATE_AVAILABLE, REMOTE_COMMANDS)
 from ..shared.security import harden_environment
 from ..shared.slots import SlotLoader, SlotRegistry
+from ..shared.templates import TemplateRegistry
 from .api_client import ApiClient, EndpointRegistry, build_endpoints
 from .bridge import Bridge
+from .channel import ChannelRegistrar
 from .commands import CommandContext, CommandRegistry
 from . import handwrite
 from .heartbeat import Heartbeat
@@ -91,6 +92,8 @@ def load_client_extensions(cfg: ClientConfig) -> dict:
         "probes": SystemProbeRegistry(),
         "screensaver": SlotRegistry("screensaver_provider"),
         "update": SlotRegistry("update_provider"),
+        # 插槽模板：与旧钩子并存，供 AI/面板/自检查看“这个终端提供了哪些能力”
+        "templates": TemplateRegistry("client"),
     }
     modules = discover_modules(cfg.extensions_dir, "client")
     SlotLoader.load(modules, "register_client_commands", registry["commands"])
@@ -99,6 +102,7 @@ def load_client_extensions(cfg: ClientConfig) -> dict:
     SlotLoader.load(modules, "register_system_probes", registry["probes"])
     SlotLoader.load(modules, "register_screensaver_provider", registry["screensaver"])
     SlotLoader.load(modules, "register_update_provider", registry["update"])
+    SlotLoader.load(modules, "register_slot_templates", registry["templates"])
     return registry
 
 
@@ -151,6 +155,8 @@ class ClientApp:
             self._registries.get("endpoints") or EndpointRegistry())
         self._probe_registry: SystemProbeRegistry = (
             self._registries.get("probes") or SystemProbeRegistry())
+        self._templates: TemplateRegistry = (
+            self._registries.get("templates") or TemplateRegistry("client"))
 
         self._api = ApiClient(cfg, endpoints=build_endpoints(cfg, self._endpoints))
         providers = list((self._registries.get("providers") or ProviderRegistry()).all().values())
@@ -195,7 +201,9 @@ class ClientApp:
         self._heartbeat: Optional[Heartbeat] = None
         self._sse: Optional[SSEClient] = None
         self._log_uploader: Optional[LogUploader] = None
+        self._channel_registrar: Optional[ChannelRegistrar] = None
         self._server_state = "disabled"
+        self._channel_state = "disabled"
         if cfg.server_enabled and cfg.server_url:
             self._server_transport = HttpTransport(cfg.server_url, cfg.server_token, retries=0)
             self._ctx.server = self._server_transport
@@ -203,15 +211,29 @@ class ClientApp:
                 self._server_transport, self._ctx.client_id, __version__,
                 cfg.heartbeat_interval, self._status_snapshot, self._on_server_state,
             )
-            self._sse = SSEClient(
-                cfg.server_url, cfg.server_token, self._ctx.client_id,
-                self._on_sse_event, keepalive=max(cfg.heartbeat_interval * 2, 20),
-                on_state=self._on_server_state,
-            )
             self._log_uploader = LogUploader(
                 self._server_transport, self._ctx.client_id, cfg.log_file,
                 cfg.log_upload_lines, __version__,
             )
+            if cfg.channel_enabled:
+                # 首次订阅：先申请频道，批准并交换密钥后再建立 SSE。
+                self._channel_state = "registering"
+                self._channel_registrar = ChannelRegistrar(
+                    self._server_transport, self._ctx.client_id,
+                    meta_provider=self._channel_meta,
+                    on_state=self._on_channel_state,
+                    on_ready=self._on_channel_ready,
+                    poll_interval=cfg.channel_poll_interval,
+                    retry_interval=cfg.channel_retry_interval,
+                )
+            else:
+                # 显式关闭频道功能：保持旧行为，直接连 SSE。
+                self._channel_state = "disabled"
+                self._sse = SSEClient(
+                    cfg.server_url, cfg.server_token, self._ctx.client_id,
+                    self._on_sse_event, keepalive=max(cfg.heartbeat_interval * 2, 20),
+                    on_state=self._on_server_state,
+                )
         elif cfg.server_enabled:
             LOG.warning("server_enabled=true 但未配置 server_url，跳过 Server 协同")
 
@@ -350,7 +372,9 @@ class ClientApp:
                 "server": {
                     "enabled": self._cfg.server_enabled,
                     "state": self._server_state,
+                    "channel": self._channel_state,
                 },
+                "slots": self._templates.describe(),
             })
         self._report_upgrade_result()
 
@@ -696,10 +720,61 @@ class ClientApp:
             self._log_uploader.upload_startup()
         if self._heartbeat:
             self._heartbeat.start()
-        if self._sse:
+        if self._channel_registrar is not None:
+            # SSE 由频道注册器在拿到密钥后再启动，避免未批准终端反复重连。
+            self._channel_registrar.start()
+        elif self._sse:
             self._sse.start()
-        LOG.info("已启用 Server 协同: %s（client_id=%s）",
-                 self._cfg.server_url, self._ctx.client_id)
+        LOG.info("已启用 Server 协同: %s（client_id=%s，频道=%s）",
+                 self._cfg.server_url, self._ctx.client_id, self._channel_state)
+
+    # ---------- 首次订阅 / 消息通道 ----------
+    def _channel_meta(self) -> dict:
+        """随注册请求上报的终端信息；只包含非敏感字段。"""
+        return {
+            "version": __version__,
+            "service": self._cfg.service_display_name,
+            "backend": self._api.mode,
+            "hostname": socket.gethostname()[:48],
+        }
+
+    def _on_channel_state(self, state: str, reason: str) -> None:
+        self._channel_state = state
+        self._post("channelStatus", {"state": state, "reason": reason or ""})
+        if state in ("denied", "revoked") and self._sse is not None:
+            # 权限被吊销后不要保留半死不活的 SSE：服务端已停止推送，
+            # 客户端主动断开，等待重新批准后由 _on_channel_ready 重建。
+            self._sse.stop()
+            self._sse = None
+        if state == "pending":
+            self._post("notice", {"level": "info",
+                                  "text": "等待管理员批准接入，终端当前离线运行"})
+        elif state == "denied":
+            self._post("notice", {
+                "level": "err",
+                "text": "接入被拒绝：%s；可联系管理员在管理面板重新批准" % (reason or "未说明原因"),
+            })
+        elif state == "legacy":
+            LOG.info("服务端未启用接入审批，使用兼容模式")
+
+    def _on_channel_ready(self, channel_id: str, message_key: str) -> None:
+        """拿到频道凭据后（重新）建立 SSE；同一凭据重复回调会被注册器过滤。"""
+        if self._cfg.server_url == "":
+            return
+        if self._sse is not None:
+            self._sse.stop()
+        self._sse = SSEClient(
+            self._cfg.server_url, self._cfg.server_token, self._ctx.client_id,
+            self._on_sse_event, keepalive=max(self._cfg.heartbeat_interval * 2, 20),
+            on_state=self._on_server_state,
+            channel_id=channel_id, message_key=message_key,
+        )
+        self._sse.start()
+        self._post("channelStatus", {
+            "state": "ready",
+            "channel_id": channel_id,
+            "mode": "channel" if channel_id else "legacy",
+        })
 
     def _status_snapshot(self) -> dict:
         errors = getattr(self, "_error_buffer", None)
@@ -708,6 +783,7 @@ class ClientApp:
             "service": self._cfg.service_display_name,
             "backend": self._api.mode,
             "server": self._server_state,
+            "channel": self._channel_state,
             "peripherals": self._last_peripherals[:10],
             "errors": list(errors.records) if errors else [],
         }
@@ -816,6 +892,8 @@ class ClientApp:
             poller.stop()
         if self._heartbeat:
             self._heartbeat.stop()
+        if self._channel_registrar:
+            self._channel_registrar.stop()
         if self._sse:
             self._sse.stop()
         self._peripherals.stop()
@@ -840,6 +918,8 @@ def run_self_test(cfg: ClientConfig, cfg_path: str, registries: dict) -> int:
     print("        Server 协同=%s%s" % (
         "启用" if cfg.server_enabled else "禁用",
         (" 地址=%s" % cfg.server_url) if cfg.server_url else ""))
+    print("        首次订阅（接入审批）: %s" % (
+        "启用" if (cfg.server_enabled and cfg.channel_enabled) else "未启用"))
     print("        退出 PIN: %s" % ("已启用" if cfg.exit_pin else "未启用"))
     print("        屏保: %s（空闲 %d 秒）" % (
         "启用" if cfg.screensaver_enabled else "禁用", cfg.screensaver_idle))
@@ -864,6 +944,11 @@ def run_self_test(cfg: ClientConfig, cfg_path: str, registries: dict) -> int:
     print("        端点: %s" % (", ".join(registries["endpoints"].keys()) or "默认端点"))
     print("        外设 Provider: %s" % (", ".join(registries["providers"].keys()) or "无（由扩展注册）"))
     print("        SystemProbe: %s" % (", ".join(registries["probes"].keys()) or "无（由扩展注册）"))
+    templates = registries.get("templates")
+    if templates is not None:
+        labels = ["%s:%s" % (item["kind"], item["template_id"])
+                  for item in templates.describe()]
+        print("        插槽模板: %s" % (", ".join(labels) or "无（由扩展注册）"))
 
     print("[后端接口]")
     try:
@@ -892,21 +977,6 @@ def run_self_test(cfg: ClientConfig, cfg_path: str, registries: dict) -> int:
 
 
 # --------------------------------------------------------------------------- 入口
-def _log_file(path_arg: Optional[str]) -> Optional[str]:
-    candidates = [path_arg] if path_arg else [DEFAULT_LOG,
-                                             os.path.join(os.path.expanduser("~"), "kiosk.log")]
-    for candidate in candidates:
-        if not candidate:
-            continue
-        directory = os.path.dirname(candidate) or "."
-        try:
-            os.makedirs(directory, exist_ok=True)
-            return candidate
-        except OSError:
-            continue
-    return None
-
-
 def _upload_preflight_log(cfg: ClientConfig, log_file: Optional[str],
                           reason: str) -> None:
     """ClientApp 尚未构建时，临时建一个 LogUploader 把启动失败日志推给 Server。
@@ -945,8 +1015,9 @@ def main(argv: Optional[list] = None) -> int:
     if args.extensions_dir:
         os.environ["KIOSK_EXTENSIONS_DIR"] = args.extensions_dir
 
-    setup_logging(log_file=_log_file(args.log_file) if not args.self_test else None)
-    log_file = _log_file(args.log_file) if not args.self_test else None
+    log_file = None if args.self_test else resolve_log_file(
+        args.log_file, DEFAULT_LOG, "kiosk.log")
+    setup_logging(log_file=log_file)
 
     cfg_path = args.config or CONF_PATH
     try:

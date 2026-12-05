@@ -144,6 +144,13 @@ class ClientConfig:
     log_upload_on_start: bool = True
     log_upload_lines: int = 500
 
+    # ---------- 首次订阅 / 消息通道 ----------
+    # 启用后，Client 会先调用 /api/v1/channel/register 申请接入；
+    # Server 处于 approve 模式时需要管理员在面板批准，终端拿到消息密钥后才建立 SSE。
+    channel_enabled: bool = True
+    channel_poll_interval: int = 5       # 等待审批时的轮询间隔（秒）
+    channel_retry_interval: int = 60     # 被拒绝/服务不可达时的重试间隔（秒）
+
     # ---------- 屏保 ----------
     screensaver_enabled: bool = True
     screensaver_idle: int = 120
@@ -210,6 +217,9 @@ _CLIENT_FIELDS: Dict[str, Tuple[str, object]] = {
     "heartbeat_interval": ("heartbeat_interval", int),
     "log_upload_on_start": ("log_upload_on_start", _bool),
     "log_upload_lines": ("log_upload_lines", int),
+    "channel_enabled": ("channel_enabled", _bool),
+    "channel_poll_interval": ("channel_poll_interval", int),
+    "channel_retry_interval": ("channel_retry_interval", int),
     # 旧 [backend] 段键名保持兼容
     "mode": ("backend_mode", str),
     "base_url": ("backend_url", str),
@@ -231,6 +241,7 @@ _CLIENT_ENV = {
     "KIOSK_EXTENSIONS_DIR": ("extensions_dir", str),
     "KIOSK_SERVER_URL": ("server_url", str),
     "KIOSK_CLIENT_ID": ("client_id", str),
+    "KIOSK_CHANNEL_ENABLED": ("channel_enabled", _bool),
 }
 
 
@@ -311,6 +322,8 @@ def _sanitize_client(cfg: ClientConfig) -> ClientConfig:
         backend_retries=_clamp_int(cfg.backend_retries, 0, 5, 1),
         heartbeat_interval=_clamp_int(cfg.heartbeat_interval, 5, 300, 15),
         log_upload_lines=_clamp_int(cfg.log_upload_lines, 10, 5000, 500),
+        channel_poll_interval=_clamp_int(cfg.channel_poll_interval, 2, 120, 5),
+        channel_retry_interval=_clamp_int(cfg.channel_retry_interval, 10, 3600, 60),
         screensaver_idle=_clamp_int(cfg.screensaver_idle, 10, 3600, 120),
         screensaver_refresh=_clamp_int(cfg.screensaver_refresh, 300, 86400, 21600),
         screensaver_max_items=_clamp_int(cfg.screensaver_max_items, 1, 100, 30),
@@ -344,6 +357,9 @@ class ServerConfig:
     demo_mode: bool = False
     heartbeat_timeout: int = 60
     sse_keepalive: int = 20
+    # 首次订阅/消息通道：off=不校验；auto=终端注册即批准（默认，兼容旧客户端）；
+    # approve=必须管理员在面板批准；deny=维护窗口内拒绝全部接入。
+    channel_mode: str = "auto"
     log_file: str = "/var/log/kiosk/server.log"
     log_level: str = "INFO"
 
@@ -365,6 +381,7 @@ _SERVER_FIELDS: Dict[str, Tuple[str, object]] = {
     "demo_mode": ("demo_mode", _bool),
     "heartbeat_timeout": ("heartbeat_timeout", int),
     "sse_keepalive": ("sse_keepalive", int),
+    "channel_mode": ("channel_mode", lambda v: str(v or "").strip().lower()),
     "log_file": ("log_file", str),
     "log_level": ("log_level", str),
 }
@@ -375,6 +392,7 @@ _SERVER_ENV = {
     "KIOSK_SERVER_TOKEN": ("api_token", str),
     "KIOSK_DATABASE_URL": ("database_url", str),
     "KIOSK_EXTENSIONS_DIR": ("extensions_dir", str),
+    "KIOSK_CHANNEL_MODE": ("channel_mode", lambda v: str(v or "").strip().lower()),
 }
 
 
@@ -412,6 +430,9 @@ def load_server_config(path: str = CONF_PATH) -> ServerConfig:
         panel_port=_clamp_int(cfg.panel_port, 1, 65535, 8081),
         heartbeat_timeout=_clamp_int(cfg.heartbeat_timeout, 10, 600, 60),
         sse_keepalive=_clamp_int(cfg.sse_keepalive, 5, 120, 20),
+        # 非法值回退 auto：宁可少一层审批，也不要让一个拼写错误锁死整个服务
+        channel_mode=(cfg.channel_mode if cfg.channel_mode in ("off", "auto", "approve", "deny")
+                      else "auto"),
         update_repo=_sanitize_dir(cfg.update_repo, "/var/lib/kiosk/updates"),
         file_repo=_sanitize_dir(cfg.file_repo, "/var/lib/kiosk/files"),
         log_dir=_sanitize_dir(cfg.log_dir, "/var/lib/kiosk/logs"),

@@ -39,8 +39,8 @@ require_root() {
 # kiosk-run 用 exec 启动 python3，进程 argv 是 "python3 -m kiosk ..."，
 # 按启动器路径（/usr/bin/kiosk-run）匹配是匹配不到的，因此以 pid 文件为主、
 # argv 匹配为辅（pid 复用/文件过期时不会误杀无关进程）。
-# 注意：同名前缀还有 "python3 -m kiosk server" 与 "python3 -m kiosk preflight"，
-# 必须排除，否则 stop/disable 会把后端服务或自检进程一起杀掉。
+# 注意：同名前缀还有 "python3 -m kiosk server" / "preflight" / "scaffold"，
+# 必须排除，否则 stop/disable 会把后端服务、自检或脚手架进程一起杀掉。
 _pid_cmdline() {
     tr '\0' ' ' <"/proc/$1/cmdline" 2>/dev/null || true
 }
@@ -50,14 +50,14 @@ kiosk_pids() {
         _pid=$(cat "$PID_FILE" 2>/dev/null) || _pid=""
         if [ -n "${_pid:-}" ]; then
             case "$(_pid_cmdline "$_pid")" in
-                *"-m kiosk server"*|*"-m kiosk preflight"*) ;;
+                *"-m kiosk server"*|*"-m kiosk preflight"*|*"-m kiosk scaffold"*) ;;
                 *"-m kiosk"*) echo "$_pid"; return 0 ;;
             esac
         fi
     fi
     for _p in $(pgrep -f 'python3 -m kiosk' 2>/dev/null); do
         case "$(_pid_cmdline "$_p")" in
-            *"-m kiosk server"*|*"-m kiosk preflight"*) continue ;;
+            *"-m kiosk server"*|*"-m kiosk preflight"*|*"-m kiosk scaffold"*) continue ;;
             *"-m kiosk"*) echo "$_p" ;;
         esac
     done

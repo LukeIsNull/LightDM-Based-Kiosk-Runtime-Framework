@@ -1,6 +1,7 @@
 # 第三方组件声明（Third-Party Notices）
 
-本项目本体（`src/`、`extensions/`、前端资源、打包脚本等）采用
+本项目本体（LightDM-Based Kiosk Runtime Framework，包名 `kiosk-suite`；
+含 `src/`、`extensions/`、前端资源、打包脚本等）采用
 [Apache License 2.0](LICENSE)。
 
 `packaging/usr/lib/kiosk/zinnia/` 下的两个文件**不是**本项目的作品，也不属于

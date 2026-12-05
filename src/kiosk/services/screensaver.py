@@ -17,7 +17,7 @@ import os
 import re
 import time
 import urllib.parse
-from typing import Dict, List, Optional
+from typing import Dict, List
 
 from .download import DownloadError, download, url_allowed
 

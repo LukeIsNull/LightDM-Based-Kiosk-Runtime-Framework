@@ -8,8 +8,8 @@ Priority: optional
 Depends: python3 (>= 3.7), python3-gi, gir1.2-gtk-3.0, gir1.2-webkit2-4.0 | gir1.2-webkit2-4.1, x11-xserver-utils, lightdm, procps, pkexec | policykit-1, fonts-noto-cjk
 Recommends: python3-cups, cups-client, sane-utils, onboard, pcscd, python3-pyscard, python3-serial, python3-pyudev, unclutter
 Suggests: fcitx-libs | ibus-libpinyin
-Description: Pre-login public service kiosk for UOS / Ubuntu / Debian
- A hardened GTK/WebKit based kiosk application that runs from a LightDM
+Description: LightDM-based kiosk runtime framework for UOS / Ubuntu / Debian
+ A hardened GTK/WebKit based kiosk runtime framework that runs from a LightDM
  display-setup-script before the greeter, presenting a public service
  interface on touch screens. It ships a fixed-path frontend, a controlled
  page-to-Python message channel, a slot-based extension mechanism for

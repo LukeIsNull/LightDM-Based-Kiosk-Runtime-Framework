@@ -13,7 +13,6 @@ from __future__ import annotations
 import json
 import logging
 import threading
-import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -26,10 +25,15 @@ class SSEClient:
     def __init__(self, base_url: str, token: str, client_id: str,
                  on_event: Callable[[str, object], None],
                  keepalive: int = 20,
-                 on_state: Optional[Callable[[str, str], None]] = None) -> None:
+                 on_state: Optional[Callable[[str, str], None]] = None,
+                 channel_id: str = "",
+                 message_key: str = "") -> None:
         self._base = (base_url or "").rstrip("/")
         self._token = token
         self._client_id = client_id
+        # 首次订阅后拿到的频道凭据；为空表示走兼容模式（旧 Server 无频道功能）
+        self._channel_id = channel_id
+        self._message_key = message_key
         self._on_event = on_event
         self._on_state = on_state
         self._keepalive = max(int(keepalive), 5)
@@ -56,7 +60,9 @@ class SSEClient:
 
     # ---------- 内部 ----------
     def _url(self) -> str:
-        query = urllib.parse.urlencode({"client_id": self._client_id})
+        # 频道密钥走请求头而不是 URL：URL 更容易被代理/访问日志记录下来。
+        params = {"client_id": self._client_id}
+        query = urllib.parse.urlencode(params)
         return "%s/api/v1/events?%s" % (self._base, query)
 
     def _run(self) -> None:
@@ -78,6 +84,10 @@ class SSEClient:
         headers = {"Accept": "text/event-stream", "Cache-Control": "no-cache"}
         if self._token:
             headers["Authorization"] = "Bearer %s" % self._token
+        if self._channel_id:
+            headers["X-Channel-Id"] = self._channel_id
+        if self._message_key:
+            headers["X-Channel-Key"] = self._message_key
         request = urllib.request.Request(self._url(), headers=headers, method="GET")
         timeout = max(self._keepalive * 3, 30)
         with urllib.request.urlopen(request, timeout=timeout) as response:

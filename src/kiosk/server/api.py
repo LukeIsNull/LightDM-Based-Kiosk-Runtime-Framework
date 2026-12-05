@@ -21,7 +21,6 @@ import logging
 import os
 import queue
 import shutil
-import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Dict, Optional, Tuple
 from urllib.parse import parse_qsl, unquote, urlsplit
@@ -30,6 +29,7 @@ from .. import __version__
 from ..shared.protocol import (EVENT_CONNECTED, Result, error_response, now_ts,
                                ok_response, sse_comment, sse_frame)
 from ..shared.config import sanitize_client_id
+from ..shared.templates import TEMPLATE_CATALOG
 from .services import ServiceContext, match_route
 from .services import Route
 
@@ -38,20 +38,31 @@ LOG = logging.getLogger("kiosk.server.api")
 MAX_BODY = 4 * 1024 * 1024
 
 
+def _header_value(headers: Dict[str, str], name: str) -> str:
+    """HTTP 头名大小写不敏感；这里统一按小写比较，避免客户端大小写差异导致 403。"""
+    target = name.lower()
+    for key, value in headers.items():
+        if key.lower() == target:
+            return value
+    return ""
+
+
 class ServerKernel:
     """把 HTTP 请求映射到各子系统的门面，方便单元测试直接调用 handle()。"""
 
-    def __init__(self, cfg, db, services, routes: list, sse, terminals, logs,
-                 updates, files) -> None:
+    def __init__(self, cfg, db, services, routes: list, sse, channels, terminals,
+                 logs, updates, files, templates=None) -> None:
         self.cfg = cfg
         self.db = db
         self.services = services
         self.routes: list = routes
         self.sse = sse
+        self.channels = channels          # MessageChannelManager：接入审批与频道推送
         self.terminals = terminals
         self.logs = logs
         self.updates = updates
         self.files = files
+        self.templates = templates        # TemplateRegistry：插槽模板描述（可空）
 
     # ---------- 鉴权 ----------
     def authorize(self, headers: Dict[str, str], query: Dict[str, str]) -> bool:
@@ -104,6 +115,52 @@ class ServerKernel:
                 "time": now_ts(),
                 "terminals": self.terminals.summary(),
                 "sse_clients": self.sse.count(),
+                "channels": self.channels.summary(),
+            })
+
+        # ---------- 首次订阅（接入审批 + 密钥交换） ----------
+        if method == "POST" and path == "/api/v1/channel/register":
+            client_id = sanitize_client_id(payload.get("client_id", ""))
+            if not client_id:
+                return 400, error_response("缺少合法的 client_id")
+            try:
+                record = self.channels.register(
+                    client_id, payload.get("meta"), remote_addr)
+            except ValueError as exc:
+                return 400, error_response(str(exc))
+            # auto/off 模式直接返回密钥；approve 模式必须先由管理员批准，
+            # 终端随后通过 /channel/key 显式交换密钥（见架构图的 exchange message key）。
+            include_key = self.channels.mode in ("auto", "off")
+            return 200, ok_response(self.channels.payload(record, include_key=include_key))
+
+        if method in ("GET", "POST") and path == "/api/v1/channel/status":
+            client_id = sanitize_client_id(query.get("client_id")
+                                           or payload.get("client_id", ""))
+            if not client_id:
+                return 400, error_response("缺少合法的 client_id")
+            return 200, ok_response(self.channels.status_payload(client_id))
+
+        if method == "POST" and path == "/api/v1/channel/key":
+            client_id = sanitize_client_id(payload.get("client_id", ""))
+            if not client_id:
+                return 400, error_response("缺少合法的 client_id")
+            message_key, reason = self.channels.exchange_key(
+                client_id, str(payload.get("channel_id", "")))
+            if message_key is None:
+                record = self.channels.get(client_id)
+                status = 403 if record and record.state in ("denied", "revoked") else 409
+                return status, error_response(reason)
+            record = self.channels.get(client_id)
+            data = self.channels.payload(record) if record else {"client_id": client_id}
+            data["message_key"] = message_key
+            return 200, ok_response(data)
+
+        # ---------- 插槽模板目录（供 AI / 面板 / 自检读取） ----------
+        if method == "GET" and path == "/api/v1/slots":
+            registered = self.templates.describe() if self.templates is not None else []
+            return 200, ok_response({
+                "registered": registered,
+                "catalog": [dict(entry) for entry in TEMPLATE_CATALOG],
             })
 
         if method == "GET" and path == "/api/v1/update":
@@ -214,7 +271,7 @@ class ApiHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/v1/events":
-            self._serve_sse(kernel, query, headers)
+            self._serve_sse(kernel, query, headers, remote)
             return
 
         if path.startswith("/api/v1/update/package/"):
@@ -253,13 +310,26 @@ class ApiHandler(BaseHTTPRequestHandler):
 
     # ---------- SSE ----------
     def _serve_sse(self, kernel: ServerKernel, query: Dict[str, str],
-                   headers: Dict[str, str]) -> None:
+                   headers: Dict[str, str], remote: str = "") -> None:
         if not kernel.authorize(headers, query):
             self._send_json(401, error_response("未授权"))
             return
         client_id = sanitize_client_id(query.get("client_id", ""))
         if not client_id:
             client_id = "anonymous"
+        # 优先读请求头（推荐）；同时兼容查询参数，方便 curl 排查。
+        channel_id = str(_header_value(headers, "X-Channel-Id")
+                         or query.get("channel_id", "") or "")[:64]
+        message_key = str(_header_value(headers, "X-Channel-Key")
+                          or query.get("key", "") or "")[:128]
+        allowed, reason, record = kernel.channels.guard_sse(
+            client_id, channel_id, message_key, remote)
+        if not allowed:
+            # 首次订阅被拒时返回明确的 JSON，终端据此提示“等待审批/被拒绝”，
+            # 而不是反复重连把日志刷满。
+            self._send_json(403, error_response(reason or "接入未批准"))
+            return
+
         subscriber = kernel.sse.subscribe(client_id)
         self.close_connection = True
         try:
@@ -270,7 +340,10 @@ class ApiHandler(BaseHTTPRequestHandler):
             self.send_header("X-Accel-Buffering", "no")
             self.end_headers()
             self.wfile.write(sse_frame(EVENT_CONNECTED, {
-                "client_id": client_id, "server_time": now_ts(),
+                "client_id": client_id,
+                "server_time": now_ts(),
+                "channel_id": record.channel_id if record is not None else "",
+                "channel_state": record.state if record is not None else "legacy",
             }))
             self.wfile.flush()
 

@@ -65,6 +65,9 @@ class PanelHandler(BaseHTTPRequestHandler):
             if path == "/panel/api/terminals":
                 self._send_json(200, ok_response(routes.terminals(runtime)))
                 return
+            if path == "/panel/api/channels":
+                self._send_json(200, ok_response(routes.channels(runtime)))
+                return
             if path.startswith("/panel/api/terminals/"):
                 client_id = path[len("/panel/api/terminals/"):]
                 detail = routes.terminal_detail(runtime, client_id)
@@ -115,6 +118,24 @@ class PanelHandler(BaseHTTPRequestHandler):
                 client_id = path[len("/panel/api/terminals/"):-len("/command")]
                 data = routes.remote_command(
                     runtime, client_id, str(payload.get("command", "")))
+            elif path.startswith("/panel/api/channels/"):
+                # 路径形如 /panel/api/channels/<client_id>/<approve|deny|revoke>
+                rest = path[len("/panel/api/channels/"):]
+                parts = [part for part in rest.split("/") if part]
+                if len(parts) != 2:
+                    self._send_json(404, error_response("面板接口不存在"))
+                    return
+                client_id, action = parts
+                note = str(payload.get("reason") or payload.get("note") or "")
+                if action == "approve":
+                    data = routes.approve_channel(runtime, client_id, note)
+                elif action == "deny":
+                    data = routes.deny_channel(runtime, client_id, note)
+                elif action == "revoke":
+                    data = routes.revoke_channel(runtime, client_id, note)
+                else:
+                    self._send_json(404, error_response("不支持的审批操作: %s" % action))
+                    return
             elif path == "/panel/api/update/trigger":
                 host = (self.headers.get("Host") or "").split(":")[0] or "127.0.0.1"
                 base = "http://%s:%d" % (host, runtime.cfg.listen_port)

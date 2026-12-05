@@ -18,6 +18,25 @@ from typing import Optional
 _FHANDLE = None
 
 
+def resolve_log_file(path_arg: Optional[str], default: str,
+                     fallback_name: str) -> Optional[str]:
+    """选择第一个可写的日志路径：显式参数 > 默认路径 > 用户目录兜底。
+
+    Client 与 Server 的入口逻辑完全相同，统一放在这里，避免两边各写一份。
+    """
+    candidates = [path_arg] if path_arg else [
+        default, os.path.join(os.path.expanduser("~"), fallback_name)]
+    for candidate in candidates:
+        if not candidate:
+            continue
+        try:
+            os.makedirs(os.path.dirname(candidate) or ".", exist_ok=True)
+            return candidate
+        except OSError:
+            continue
+    return None
+
+
 def sd_notify(state: str, unset: bool = False) -> bool:
     """向 systemd 发送状态（READY=1 / WATCHDOG=1 等）。无 NOTIFY_SOCKET 时静默失败。"""
     addr = os.environ.get("NOTIFY_SOCKET")

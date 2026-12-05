@@ -1,8 +1,8 @@
 [Desktop Entry]
 Type=Application
 Version=1.0
-Name=公众服务终端
-Comment=检查运行环境并启动 kiosk 界面
+Name=Kiosk 启动检查
+Comment=检查 LightDM Kiosk 运行环境并启动界面
 Exec=pkexec /usr/bin/kiosk-preflight
 Icon=kiosk-suite
 Terminal=false
