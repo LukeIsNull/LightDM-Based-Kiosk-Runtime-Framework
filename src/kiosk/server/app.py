@@ -157,7 +157,8 @@ def main(argv: Optional[list] = None) -> int:
 
     harden_environment()
     if args.extensions_dir:
-        os.environ["KIOSK_EXTENSIONS_DIR"] = args.extensions_dir
+        # 命令行调试参数允许相对路径；配置文件里的目录仍要求绝对路径。
+        os.environ["KIOSK_EXTENSIONS_DIR"] = os.path.abspath(args.extensions_dir)
     setup_logging(log_file=resolve_log_file(args.log_file, DEFAULT_LOG, "kiosk-server.log"),
                   level=logging.INFO)
 

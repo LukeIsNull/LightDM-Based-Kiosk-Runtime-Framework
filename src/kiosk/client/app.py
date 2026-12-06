@@ -1010,10 +1010,11 @@ def main(argv: Optional[list] = None) -> int:
     args = parser.parse_args(argv)
 
     harden_environment()
+    # 调试参数允许相对路径；配置文件里的 ui_dir 仍必须是绝对路径（防止被 cwd 劫持）。
     if args.ui_dir:
-        os.environ["KIOSK_UI_DIR"] = args.ui_dir
+        os.environ["KIOSK_UI_DIR"] = os.path.abspath(args.ui_dir)
     if args.extensions_dir:
-        os.environ["KIOSK_EXTENSIONS_DIR"] = args.extensions_dir
+        os.environ["KIOSK_EXTENSIONS_DIR"] = os.path.abspath(args.extensions_dir)
 
     log_file = None if args.self_test else resolve_log_file(
         args.log_file, DEFAULT_LOG, "kiosk.log")

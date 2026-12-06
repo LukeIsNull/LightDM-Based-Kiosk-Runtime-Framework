@@ -383,7 +383,8 @@ def main(argv: Optional[list] = None) -> int:
 
     harden_environment()
     if args.ui_dir:
-        os.environ["KIOSK_UI_DIR"] = args.ui_dir
+        # 与 Client 入口一致：命令行调试参数允许相对路径
+        os.environ["KIOSK_UI_DIR"] = os.path.abspath(args.ui_dir)
 
     cfg_path = args.config or CONF_PATH
     try:
