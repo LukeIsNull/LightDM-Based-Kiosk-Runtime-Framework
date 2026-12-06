@@ -121,11 +121,25 @@ class Bridge:
         return self.evaluate(js)
 
     def evaluate(self, script: str) -> bool:
-        try:
-            if hasattr(self._webview, "evaluate_javascript"):
+        # WebKitGTK 2.40 才引入 evaluate_javascript(script, length, ...)。
+        # 某些发行版的 GIR typelib 比运行库新，会出现 hasattr 为 True 但调用失败，
+        # 因此先看运行库版本，再回退到 2.38 一直可用的 run_javascript。
+        use_new_api = False
+        if hasattr(self._webview, "evaluate_javascript"):
+            try:
+                from gi.repository import WebKit2
+                use_new_api = ((WebKit2.get_major_version(), WebKit2.get_minor_version())
+                               >= (2, 40))
+            except Exception:                 # noqa: BLE001
+                use_new_api = False
+        if use_new_api:
+            try:
                 self._webview.evaluate_javascript(script, -1, None, None, None, None, None)
-            else:
-                self._webview.run_javascript(script, None, None, None)
+                return True
+            except Exception:                 # noqa: BLE001
+                LOG.debug("evaluate_javascript 调用失败，回退 run_javascript", exc_info=True)
+        try:
+            self._webview.run_javascript(script, None, None, None)
             return True
         except Exception:                     # noqa: BLE001
             LOG.debug("页面尚未就绪，注入被忽略")
