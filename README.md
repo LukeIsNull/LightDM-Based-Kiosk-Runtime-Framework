@@ -37,6 +37,7 @@ src/kiosk/
 ├── peripherals/        外设抽象（无内置实现）
 └── frontend/           默认前端页面
 extensions/client|server  业务扩展，自动扫描 *.py
+examples/             插槽模板可用性演示
 packaging/            deb 内容与 LightDM/Xorg/systemd 配置
 build-deb.sh          构建 deb 与源码包
 ```
@@ -65,6 +66,9 @@ PYTHONPATH=src python3 -m unittest discover -s tests -v
 # 生成业务扩展
 python3 -m kiosk scaffold --list
 python3 -m kiosk scaffold frontend my_page
+
+# 验证全部插槽模板（Client + Server + 消息通道）
+python3 examples/slot_template_demo.py
 
 # 构建安装包
 ./build-deb.sh --verify

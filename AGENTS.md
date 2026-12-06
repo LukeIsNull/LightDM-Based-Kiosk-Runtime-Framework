@@ -159,6 +159,9 @@ PYTHONPATH=src python3 -m kiosk server --demo --port 8080
 
 # 插槽目录
 curl -s http://127.0.0.1:8080/api/v1/slots | python3 -m json.tool
+
+# 全部插槽模板可用性演示
+python3 examples/slot_template_demo.py
 ```
 
 ---
